@@ -13,11 +13,22 @@ import { t } from '../../../common/i18n/translate';
 type FutureInstallment = {
   valor: unknown;
   mesReferencia: string;
-  lancamento: { id: string; tipo: TipoLancamento; meioPagamento: { nome: string } };
+  lancamento: { id: string; tipo: TipoLancamento; meioPagamento: { id: string; nome: string } };
 };
 
-/** Contas fixas de um mês, sem as vinculadas a cartão (o valor delas são as parcelas, já somadas). */
-type MonthBills = { items: BillOccurrenceView[]; total: number; variable: number };
+/**
+ * Contas de um mês:
+ * - `allItems`: todas as contas do mês (contas fixas/variáveis + faturas de cartão), usadas na visão do mês atual.
+ * - `fixedItems`: apenas contas não vinculadas a cartão (usadas na soma dos meses futuros para não duplicar com as parcelas).
+ * - `cardByMethodId`: faturas de cartão indexadas por `meioPagamentoId` (para exibir vencimento e status nos meses futuros).
+ */
+type MonthBills = {
+  allItems: BillOccurrenceView[];
+  fixedItems: BillOccurrenceView[];
+  cardByMethodId: Map<string, BillOccurrenceView>;
+  fixedTotal: number;
+  fixedVariable: number;
+};
 
 const MAX_LISTED_BILLS = 6;
 const MAX_AMOUNT_BUTTONS = 6;
@@ -214,7 +225,7 @@ export class SummaryFlow {
         select: {
           valor: true,
           mesReferencia: true,
-          lancamento: { select: { id: true, tipo: true, meioPagamento: { select: { nome: true } } } },
+          lancamento: { select: { id: true, tipo: true, meioPagamento: { select: { id: true, nome: true } } } },
         },
       }),
       this.bills.getAlerts(u.userId),
@@ -255,32 +266,54 @@ export class SummaryFlow {
       lines.push('', t('🔔 {n} conta(s) precisando de atenção{atrasadas}. Veja em /contas', { n: alerts.total, atrasadas: overdue }));
     }
 
-    const buttons = this.amountButtons(currentBills, upcomingBills[0], next);
-    if (buttons.length) lines.push('', t('<i>Chegou a conta de valor variável? Toque para informar o valor do mês.</i>'));
+    const amountBtns = this.amountButtons(currentBills, upcomingBills[0], next);
+    if (amountBtns.length) {
+      lines.push('', t('<i>Chegou a conta de valor variável? Toque para informar o valor do mês.</i>'));
+    }
+    const hasPendingInMonth = currentBills.allItems.some(
+      (o) => o.status !== 'PAGA' && (!o.meioPagamentoId || (o.valor ?? 0) > 0),
+    );
+    const buttons: BotButton[][] = [
+      ...amountBtns,
+      ...(hasPendingInMonth || alerts.total > 0
+        ? [[{ label: t('🔔 Ver e pagar contas'), data: 'c::list' }]]
+        : []),
+    ];
     return [{ text: lines.join('\n'), ...(buttons.length ? { buttons } : {}) }];
   }
 
   private async monthBills(userId: string, month: string): Promise<MonthBills> {
     const { ocorrencias } = await this.bills.getOccurrences(userId, month);
-    const items = ocorrencias.filter((o) => !o.meioPagamentoId);
+    const fixedItems = ocorrencias.filter((o) => !o.meioPagamentoId);
+    const cardByMethodId = new Map<string, BillOccurrenceView>();
+    for (const o of ocorrencias) {
+      if (o.meioPagamentoId) {
+        cardByMethodId.set(o.meioPagamentoId, o);
+      }
+    }
     return {
-      items,
-      total: items.reduce((sum, o) => sum + (o.valor ?? 0), 0),
-      variable: items.filter((o) => o.valor === null).length,
+      allItems: ocorrencias,
+      fixedItems,
+      cardByMethodId,
+      fixedTotal: fixedItems.reduce((sum, o) => sum + (o.valor ?? 0), 0),
+      fixedVariable: fixedItems.filter((o) => o.valor === null).length,
     };
   }
 
-  /** Contas fixas do mês atual, uma a uma, com vencimento e situação, e os totais. */
+  /** Contas fixas e faturas de cartão do mês atual, uma a uma, com vencimento, situação e totais. */
   private currentBillsLines(bills: MonthBills, month: string): string[] {
-    if (!bills.items.length) return [];
-    const paid = bills.items.filter((o) => o.status === 'PAGA');
-    const pending = bills.items.filter((o) => o.status !== 'PAGA');
+    if (!bills.allItems.length) return [];
+    const paid = bills.allItems.filter((o) => o.status === 'PAGA');
+    const pending = bills.allItems.filter((o) => o.status !== 'PAGA');
     const sum = (list: BillOccurrenceView[]) => list.reduce((acc, o) => acc + (o.valor ?? 0), 0);
 
-    const lines = ['', t('🧾 <b>Contas fixas de {mes}</b>', { mes: F.monthName(month).toLowerCase() })];
-    for (const o of bills.items) {
+    const lines = ['', t('🧾 <b>Contas e faturas de {mes}</b>', { mes: F.monthName(month).toLowerCase() })];
+    for (const o of bills.allItems) {
       const value = o.valor === null ? t('valor a informar') : F.brl(o.valor);
-      lines.push(`${this.billIcon(o)} ${F.esc(o.nome)} · ${F.dayMonth(o.dataVencimento)} · ${value} · ${this.billStatus(o)}`);
+      const cardBadge = o.meioPagamentoId ? '💳 ' : '';
+      lines.push(
+        `${this.billIcon(o)} ${cardBadge}${F.esc(o.nome)} · ${F.dayMonth(o.dataVencimento)} · ${value} · ${this.billStatus(o)}`,
+      );
     }
     const variable = pending.filter((o) => o.valor === null).length;
     const note = variable ? t(' ({n} sem valor)', { n: variable }) : '';
@@ -289,6 +322,9 @@ export class SummaryFlow {
   }
 
   private billIcon(o: BillOccurrenceView): string {
+    if (o.meioPagamentoId && o.status !== 'PAGA' && (o.valor ?? 0) <= 0) {
+      return '⚪';
+    }
     switch (o.status) {
       case 'PAGA':
         return '✅';
@@ -304,13 +340,19 @@ export class SummaryFlow {
   }
 
   private billStatus(o: BillOccurrenceView): string {
+    if (o.status === 'PAGA') {
+      return o.pagoEm ? t('paga em {data}', { data: F.dayMonth(o.pagoEm) }) : t('paga');
+    }
+    if (o.meioPagamentoId && (o.valor ?? 0) <= 0) {
+      return t('sem fatura');
+    }
     switch (o.status) {
-      case 'PAGA':
-        return o.pagoEm ? t('paga em {data}', { data: F.dayMonth(o.pagoEm) }) : t('paga');
       case 'ATRASADA':
         return t('atrasada');
       case 'VENCE_HOJE':
         return t('vence hoje');
+      case 'PROXIMA':
+        return o.diasParaVencer === 1 ? t('vence amanhã') : t('vence em {n} dias', { n: o.diasParaVencer });
       default:
         return t('a pagar');
     }
@@ -320,8 +362,8 @@ export class SummaryFlow {
   private amountButtons(current: MonthBills, next: MonthBills, nextMonth: string): BotButton[][] {
     const shortMonth = F.monthName(nextMonth).slice(0, 3).toLowerCase();
     const candidates = [
-      ...current.items.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o)),
-      ...next.items.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o, ` (${shortMonth})`)),
+      ...current.fixedItems.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o)),
+      ...next.fixedItems.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o, ` (${shortMonth})`)),
     ];
     return candidates.slice(0, MAX_AMOUNT_BUTTONS).map((b) => [b]);
   }
@@ -333,7 +375,7 @@ export class SummaryFlow {
   private futureLines(future: FutureInstallment[], months: string[], bills: MonthBills[]): string[] {
     const [next] = months;
     const byMonth = new Map<string, number>();
-    const nextByMethod = new Map<string, number>();
+    const nextByMethod = new Map<string, { id: string; nome: string; total: number }>();
     const openPlans = new Set<string>();
     let installmentsTotal = 0;
     let lastMonth = next;
@@ -342,33 +384,42 @@ export class SummaryFlow {
       installmentsTotal += value;
       byMonth.set(p.mesReferencia, (byMonth.get(p.mesReferencia) ?? 0) + value);
       if (p.mesReferencia === next) {
-        const method = p.lancamento.meioPagamento.nome;
-        nextByMethod.set(method, (nextByMethod.get(method) ?? 0) + value);
+        const mp = p.lancamento.meioPagamento;
+        const curr = nextByMethod.get(mp.id) ?? { id: mp.id, nome: mp.nome, total: 0 };
+        curr.total += value;
+        nextByMethod.set(mp.id, curr);
       }
       if (p.lancamento.tipo === TipoLancamento.PARCELADO) openPlans.add(p.lancamento.id);
       if (p.mesReferencia > lastMonth) lastMonth = p.mesReferencia;
     }
 
-    if (!future.length && bills.every((b) => !b.items.length)) {
+    if (!future.length && bills.every((b) => !b.fixedItems.length)) {
       return [t('🗓️ <b>Gastos futuros</b>'), t('Nada previsto a partir de {mes}.', { mes: F.monthName(next).toLowerCase() })];
     }
 
-    const variableNote = (b: MonthBills) => (b.variable ? t(' · {n} de valor variável fora da soma', { n: b.variable }) : '');
+    const variableNote = (b: MonthBills) => (b.fixedVariable ? t(' · {n} de valor variável fora da soma', { n: b.fixedVariable }) : '');
     const lines = [t('🗓️ <b>Gastos futuros</b>')];
 
     // Próximo mês em detalhe
     const nextBills = bills[0];
-    lines.push(`${F.monthName(next)}: <b>${F.brl((byMonth.get(next) ?? 0) + nextBills.total)}</b>${variableNote(nextBills)}`);
-    for (const [method, value] of [...nextByMethod.entries()].sort((a, b) => b[1] - a[1])) {
-      lines.push(`  • ${F.esc(method)}: ${F.brl(value)}`);
+    lines.push(`${F.monthName(next)}: <b>${F.brl((byMonth.get(next) ?? 0) + nextBills.fixedTotal)}</b>${variableNote(nextBills)}`);
+    for (const mp of [...nextByMethod.values()].sort((a, b) => b.total - a.total)) {
+      const cardBill = nextBills.cardByMethodId.get(mp.id);
+      if (cardBill) {
+        lines.push(
+          `  • 💳 ${F.esc(mp.nome)} (${F.dayMonth(cardBill.dataVencimento)}): ${F.brl(mp.total)} · ${this.billStatus(cardBill)}`,
+        );
+      } else {
+        lines.push(`  • ${F.esc(mp.nome)}: ${F.brl(mp.total)}`);
+      }
     }
-    if (nextBills.items.length) {
-      lines.push(`  • ${t('Contas fixas: {valor} ({n})', { valor: F.brl(nextBills.total), n: nextBills.items.length })}`);
-      for (const o of nextBills.items.slice(0, MAX_LISTED_BILLS)) {
+    if (nextBills.fixedItems.length) {
+      lines.push(`  • ${t('Contas fixas: {valor} ({n})', { valor: F.brl(nextBills.fixedTotal), n: nextBills.fixedItems.length })}`);
+      for (const o of nextBills.fixedItems.slice(0, MAX_LISTED_BILLS)) {
         const value = o.valor === null ? t('valor variável') : F.brl(o.valor);
         lines.push(`      ◦ ${F.esc(o.nome)} (${F.dayMonth(o.dataVencimento)}): ${value}`);
       }
-      const hidden = nextBills.items.length - MAX_LISTED_BILLS;
+      const hidden = nextBills.fixedItems.length - MAX_LISTED_BILLS;
       if (hidden > 0) lines.push(`      ◦ ${t('e mais {n}', { n: hidden })}`);
     }
 
@@ -376,12 +427,12 @@ export class SummaryFlow {
     months.slice(1).forEach((m, i) => {
       const parcelas = byMonth.get(m) ?? 0;
       const b = bills[i + 1];
-      if (parcelas + b.total === 0 && !b.variable) return;
+      if (parcelas + b.fixedTotal === 0 && !b.fixedVariable) return;
       const parts = [
         parcelas > 0 && t('parcelas {valor}', { valor: F.brl(parcelas) }),
-        b.items.length && t('contas {valor}', { valor: F.brl(b.total) }),
+        b.fixedItems.length && t('contas {valor}', { valor: F.brl(b.fixedTotal) }),
       ].filter(Boolean);
-      lines.push(`${F.monthName(m)}: ${F.brl(parcelas + b.total)} (${parts.join(' + ')})${variableNote(b)}`);
+      lines.push(`${F.monthName(m)}: ${F.brl(parcelas + b.fixedTotal)} (${parts.join(' + ')})${variableNote(b)}`);
     });
 
     if (future.length) {

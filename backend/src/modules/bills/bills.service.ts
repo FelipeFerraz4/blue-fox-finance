@@ -223,7 +223,9 @@ export class BillsService {
       include: { conta: true },
       orderBy: { dataVencimento: 'asc' },
     });
-    const views = await this.toViews(userId, pendentes, BillScheduleHelper.today());
+    const views = (await this.toViews(userId, pendentes, BillScheduleHelper.today())).filter(
+      (o) => !o.meioPagamentoId || (o.valor ?? 0) > 0,
+    );
 
     const atrasadas = views.filter((o) => o.status === 'ATRASADA');
     const venceHoje = views.filter((o) => o.status === 'VENCE_HOJE');
