@@ -7,6 +7,7 @@ import { StoresModule } from '../stores/stores.module';
 import { BuyersModule } from '../buyers/buyers.module';
 import { PaymentMethodsModule } from '../payment-methods/payment-methods.module';
 import { CategoriesModule } from '../categories/categories.module';
+import { AnalyticsModule } from '../analytics/analytics.module';
 import { BotLinkService } from './bot-link.service';
 import { BotEngineService } from './bot-engine.service';
 import { BotLinkController } from './bot-link.controller';
@@ -27,6 +28,7 @@ import { TelegramController } from './telegram/telegram.controller';
     BuyersModule,
     PaymentMethodsModule,
     CategoriesModule,
+    AnalyticsModule,
   ],
   controllers: [BotLinkController, TelegramController],
   providers: [BotLinkService, BotEngineService, ExpenseFlow, BillsFlow, SummaryFlow, RegisterFlow, TelegramAdapter],

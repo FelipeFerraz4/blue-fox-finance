@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { TipoLancamento } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { BillOccurrenceView, BillsService } from '../../bills/bills.service';
+import { AnalyticsService } from '../../analytics/analytics.service';
 import { BillScheduleHelper } from '../../../common/helpers/bill-schedule.helper';
+import { BotLinkService } from '../bot-link.service';
 import { BotFormat as F } from '../bot-format';
-import { BotButton, BotReply, BotUser } from '../bot.types';
+import { BotButton, BotReply, BotUser, ConversationState } from '../bot.types';
 import { BillsFlow } from './bills.flow';
 import { t } from '../../../common/i18n/translate';
 
@@ -31,7 +33,166 @@ export class SummaryFlow {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bills: BillsService,
+    private readonly analytics: AnalyticsService,
+    private readonly link: BotLinkService,
   ) {}
+
+  // ---------------------------------------------------------------------------
+  // Busca e Análise por Item (/buscar ou /analise)
+  // ---------------------------------------------------------------------------
+
+  async startItemSearch(u: BotUser, args: string): Promise<BotReply[]> {
+    const query = args.trim();
+    if (query) {
+      return this.searchItem(u, query);
+    }
+
+    const catalog = await this.analytics.getItemCatalog(u.userId);
+    if (!catalog.length) {
+      return [{ text: t('Você ainda não tem lançamentos.') }];
+    }
+
+    const top5 = catalog.slice(0, 5);
+    const nonce = F.nonce();
+    await this.link.setState(u.canal, u.externalUserId, {
+      flow: 'buscar-item',
+      nonce,
+      suggestions: top5.map((it) => it.nome),
+    });
+
+    const buttons: BotButton[][] = [
+      ...top5.map((it, idx) => [
+        {
+          label: F.label(`🔎 ${it.nome} (${it.compras}x)`, 38),
+          data: `s:${nonce}:sug:${idx}`,
+        },
+      ]),
+      [{ label: t('❌ Cancelar'), data: `s:${nonce}:cancel` }],
+    ];
+
+    return [
+      {
+        text: `${t('🔍 <b>Busca e análise de item</b>')}\n${t('Digite o nome do item para ver o histórico, médias e lojas (ex.: <code>banana prata</code>) ou toque num dos mais comprados:')}`,
+        buttons,
+      },
+    ];
+  }
+
+  async onItemSearchText(
+    u: BotUser,
+    state: Extract<ConversationState, { flow: 'buscar-item' }>,
+    text: string,
+  ): Promise<BotReply[]> {
+    const query = text.trim();
+    if (!query) {
+      return this.startItemSearch(u, '');
+    }
+    await this.link.clearState(u.canal, u.externalUserId);
+    return this.searchItem(u, query);
+  }
+
+  async onItemSearchCallback(
+    u: BotUser,
+    state: ConversationState | null,
+    nonce: string,
+    action: string,
+    arg?: string,
+  ): Promise<BotReply[]> {
+    if (action === 'ask') {
+      return this.startItemSearch(u, '');
+    }
+    if (!state || state.flow !== 'buscar-item' || state.nonce !== nonce) {
+      return [{ text: t('Esse botão expirou. Use /buscar para pesquisar novamente.') }];
+    }
+    if (action === 'cancel') {
+      await this.link.clearState(u.canal, u.externalUserId);
+      return [{ text: t('Ok, cancelado.') }];
+    }
+    if (action === 'sug') {
+      const idx = Number(arg);
+      const chosen = state.suggestions?.[idx];
+      if (!chosen) return [{ text: t('Opção inválida.') }];
+      await this.link.clearState(u.canal, u.externalUserId);
+      return this.searchItem(u, chosen);
+    }
+    return [{ text: t('Opção inválida.') }];
+  }
+
+  async searchItem(u: BotUser, query: string): Promise<BotReply[]> {
+    const result = await this.analytics.analyzeItem(u.userId, query);
+
+    if (!result.encontrado) {
+      if (!result.sugestoes.length) {
+        return [{ text: t('Você ainda não tem lançamentos.') }];
+      }
+
+      const nonce = F.nonce();
+      await this.link.setState(u.canal, u.externalUserId, {
+        flow: 'buscar-item',
+        nonce,
+        suggestions: result.sugestoes.map((s) => s.nome),
+      });
+
+      const buttons: BotButton[][] = [
+        ...result.sugestoes.map((s, idx) => [
+          {
+            label: F.label(`🔎 ${s.nome} (${s.compras}x · ${F.brl(s.mediaValorUnitario)})`, 40),
+            data: `s:${nonce}:sug:${idx}`,
+          },
+        ]),
+        [{ label: t('❌ Cancelar'), data: `s:${nonce}:cancel` }],
+      ];
+
+      return [
+        {
+          text: [
+            t('🔎 Não encontrei lançamentos para <b>{termo}</b>.', { termo: F.esc(result.termo) }),
+            '',
+            t('<i>Opções mais semelhantes encontradas no seu histórico (toque em uma ou digite outro nome):</i>'),
+          ].join('\n'),
+          buttons,
+        },
+      ];
+    }
+
+    const r = result.resumo;
+    const lines: string[] = [
+      `🔍 <b>${F.esc(result.termo)}</b>`,
+      '',
+      `📦 ${t('Compras em {ano}: <b>{anoQtd}x</b> ({total}x no total)', { ano: result.anoReferencia, anoQtd: r.vezesCompradoAno, total: r.vezesCompradoTotal })}`,
+      `📅 ${t('Média por mês ({ano}): <b>{media}/mês</b>', { ano: result.anoReferencia, media: F.quantity(r.mediaComprasPorMes) })}`,
+      `⚖️ ${t('Média de qtd. por compra: <b>{qtd}</b>', { qtd: F.quantity(r.mediaQuantidadePorCompra) })}`,
+      `🏷️ ${t('Média valor unitário: <b>{media}</b> (mín. {min} · máx. {max})', { media: F.brl(r.mediaValorUnitario), min: F.brl(r.menorValorUnitario), max: F.brl(r.maiorValorUnitario) })}`,
+      `💰 ${t('Média valor total: <b>{media}</b> (total: <b>{total}</b>)', { media: F.brl(r.mediaValorTotal), total: F.brl(r.gastoTotal) })}`,
+    ];
+
+    if (result.porLoja.length > 0) {
+      lines.push('', `🏪 <b>${t('Por loja')}</b>`);
+      for (const s of result.porLoja.slice(0, 5)) {
+        lines.push(
+          `• <b>${F.esc(s.loja)}</b>: ${s.compras}x · ${t('unit. médio')} ${F.brl(s.mediaValorUnitario)} · ${F.brl(s.valorTotal)}`,
+        );
+      }
+    }
+
+    const maxRows = 12;
+    lines.push('', `🧾 <b>${t('Lançamentos encontrados')} (${result.lancamentos.length})</b>`);
+    for (const [idx, l] of result.lancamentos.slice(0, maxRows).entries()) {
+      lines.push(
+        `${idx + 1}. ${F.date(l.data)} · <b>${F.esc(l.nome)}</b> · ${F.esc(l.loja)}\n    ${F.quantity(l.quantidade)} × ${F.brl(l.valorUnitario)} = <b>${F.brl(l.valorTotal)}</b>`,
+      );
+    }
+    if (result.lancamentos.length > maxRows) {
+      lines.push(`<i>${t('e mais {n} lançamento(s)...', { n: result.lancamentos.length - maxRows })}</i>`);
+    }
+
+    return [
+      {
+        text: lines.join('\n'),
+        buttons: [[{ label: t('🔍 Buscar outro item'), data: 's::ask' }]],
+      },
+    ];
+  }
 
   async summary(u: BotUser): Promise<BotReply[]> {
     const month = BillScheduleHelper.currentMonth();
