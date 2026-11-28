@@ -1,33 +1,76 @@
 <div class="users-page">
   <header class="page-header">
     <div>
-      <h1 class="page-title">{{ 'Usuários' | t }}</h1>
-      <p class="page-subtitle">{{ 'Crie contas de acesso ao Blue Fox Finance' | t }}</p>
+      <h1 class="page-title">{{ 'Gestão de Usuários' | t }}</h1>
+      <p class="page-subtitle">
+        {{ 'Crie, edite, redefina senhas, ative/desative e gerencie papéis de acesso ao Blue Fox Finance' | t }}
+      </p>
     </div>
-    <a routerLink="/admin" class="btn btn-secondary btn-sm">{{ 'Voltar para Serviços' | t }}</a>
+    <div class="header-actions">
+      <button type="button" class="btn btn-secondary btn-sm" (click)="load()" [disabled]="loading()">
+        {{ 'Atualizar' | t }}
+      </button>
+      <a routerLink="/admin" class="btn btn-secondary btn-sm">{{ 'Voltar para Serviços' | t }}</a>
+    </div>
   </header>
 
   @if (!configured()) {
     <p class="notice notice-warning" role="status">
-      {{ 'A criação de usuários ainda não está configurada neste ambiente (credenciais do Keycloak no backend).' | t }}
+      {{ 'A gestão de usuários no Keycloak ainda não está configurada neste ambiente (KEYCLOAK_ADMIN_CLIENT_ID / KEYCLOAK_ADMIN_CLIENT_SECRET).' | t }}
     </p>
   }
 
+  <!-- Resumo Rápido (KPIs) -->
+  <div class="users-kpi-grid">
+    <div class="kpi-card">
+      <span class="kpi-label">{{ 'Total de Usuários' | t }}</span>
+      <strong class="kpi-value">{{ totalCount() }}</strong>
+    </div>
+    <div class="kpi-card kpi-active">
+      <span class="kpi-label">{{ 'Ativos' | t }}</span>
+      <strong class="kpi-value">{{ activeCount() }}</strong>
+    </div>
+    <div class="kpi-card kpi-admin">
+      <span class="kpi-label">{{ 'Administradores' | t }}</span>
+      <strong class="kpi-value">{{ adminCount() }}</strong>
+    </div>
+    <div class="kpi-card kpi-inactive">
+      <span class="kpi-label">{{ 'Inativos' | t }}</span>
+      <strong class="kpi-value">{{ inactiveCount() }}</strong>
+    </div>
+  </div>
+
   <div class="users-grid">
-    <!-- Formulário -->
-    <section class="card" aria-labelledby="new-user-title">
-      <h2 id="new-user-title" class="card-title">{{ 'Novo usuário' | t }}</h2>
-      <p class="card-subtitle">
-        {{ 'Recebe os papéis' | t }}
-        @for (r of roles(); track r; let last = $last) {
-          <code>{{ r }}</code>{{ last ? '' : (' e ' | t) }}
+    <!-- Formulário de Criação / Edição -->
+    <section class="card" aria-labelledby="user-form-title">
+      <div class="card-header-row">
+        <div>
+          <h2 id="user-form-title" class="card-title">
+            {{ (editingUserId() ? 'Editar usuário' : 'Novo usuário') | t }}
+          </h2>
+          <p class="card-subtitle">
+            @if (editingUserId()) {
+              {{ 'Altere os dados cadastrais, o papel de acesso ou o status da conta no Keycloak.' | t }}
+            } @else {
+              {{ 'Cria a conta no Keycloak com senha temporária e troca obrigatória no primeiro acesso.' | t }}
+            }
+          </p>
+        </div>
+        @if (editingUserId()) {
+          <span class="badge badge-brand">{{ 'Editando' | t }}</span>
         }
-        {{ 'e troca a senha no primeiro acesso.' | t }}
-      </p>
+      </div>
 
       @if (created(); as c) {
         <div class="created" role="status">
-          <p class="created-title">✅ {{ '{nome} foi criado. Repasse os dados de acesso:' | t: { nome: c.nome } }}</p>
+          <p class="created-title">
+            ✅
+            {{
+              (c.isReset
+                ? 'Nova senha temporária definida para {nome}. Repasse os dados de acesso:'
+                : '{nome} foi criado. Repasse os dados de acesso:') | t: { nome: c.nome }
+            }}
+          </p>
           <dl class="credentials">
             <dt>{{ 'Login (e-mail)' | t }}</dt>
             <dd><code>{{ c.username }}</code></dd>
@@ -42,6 +85,13 @@
           </div>
           <p class="created-hint">{{ 'A senha não fica salva no Finance: copie antes de fechar.' | t }}</p>
         </div>
+      }
+
+      @if (successNotice()) {
+        <p class="notice notice-success" role="status">
+          <span>✅ {{ successNotice() }}</span>
+          <button type="button" class="notice-close" (click)="successNotice.set(null)">✕</button>
+        </p>
       }
 
       @if (error()) {
@@ -69,7 +119,14 @@
           </div>
           <div class="form-group">
             <label class="form-label" for="sobrenome">{{ 'Sobrenome' | t }}</label>
-            <input id="sobrenome" name="sobrenome" class="form-control" [(ngModel)]="form.sobrenome" maxlength="80" autocomplete="off" />
+            <input
+              id="sobrenome"
+              name="sobrenome"
+              class="form-control"
+              [(ngModel)]="form.sobrenome"
+              maxlength="80"
+              autocomplete="off"
+            />
           </div>
         </div>
 
@@ -93,62 +150,320 @@
           }
         </div>
 
-
+        <!-- Papel / Perfil de Acesso -->
         <div class="form-group">
-          <label class="form-label" for="senha">{{ 'Senha temporária *' | t }}</label>
-          <div class="password-row">
-            <input
-              id="senha"
-              name="senhaTemporaria"
-              class="form-control"
-              [type]="showPassword() ? 'text' : 'password'"
-              [(ngModel)]="form.senhaTemporaria"
-              required
-              minlength="8"
-              maxlength="128"
-              autocomplete="new-password"
-              #senha="ngModel"
-              [class.is-invalid]="submitted && senha.invalid"
-            />
-            <button type="button" class="btn btn-secondary btn-sm" (click)="showPassword.set(!showPassword())">
-              {{ showPassword() ? ('Ocultar' | t) : ('Mostrar' | t) }}
+          <label class="form-label">{{ 'Perfil de acesso *' | t }}</label>
+          <div class="role-switch" role="group" [attr.aria-label]="'Perfil de acesso' | t">
+            <button
+              type="button"
+              class="role-option-btn"
+              [class.active]="form.role !== 'ROLE_FINANCE_ADMIN'"
+              (click)="setRole('ROLE_FINANCE_USER')"
+            >
+              <strong>{{ 'Usuário Finance' | t }}</strong>
+              <span><code>ROLE_FINANCE_USER</code></span>
             </button>
-            <button type="button" class="btn btn-secondary btn-sm" (click)="generatePassword()">{{ 'Gerar' | t }}</button>
+            <button
+              type="button"
+              class="role-option-btn"
+              [class.active]="form.role === 'ROLE_FINANCE_ADMIN'"
+              (click)="setRole('ROLE_FINANCE_ADMIN')"
+            >
+              <strong>{{ 'Administrador Finance' | t }}</strong>
+              <span><code>ROLE_FINANCE_ADMIN</code></span>
+            </button>
           </div>
-          @if (submitted && senha.invalid) {
-            <span class="field-error">{{ 'Mínimo de 8 caracteres' | t }}</span>
-          }
         </div>
 
+        <!-- Status Ativo / Inativo (modo de edição) -->
+        @if (editingUserId()) {
+          <div class="form-group">
+            <label class="form-label">{{ 'Status da conta' | t }}</label>
+            <div class="status-switch" role="group" [attr.aria-label]="'Status da conta' | t">
+              <button
+                type="button"
+                class="status-option-btn"
+                [class.active]="form.ativo"
+                (click)="form.ativo = true"
+              >
+                🟢 {{ 'Ativo (login liberado)' | t }}
+              </button>
+              <button
+                type="button"
+                class="status-option-btn inactive-opt"
+                [class.active]="!form.ativo"
+                (click)="form.ativo = false"
+              >
+                🔴 {{ 'Inativo (login bloqueado)' | t }}
+              </button>
+            </div>
+          </div>
+        } @else {
+          <!-- Senha temporária (apenas na criação; para edição usa o botão Redefinir Senha) -->
+          <div class="form-group">
+            <label class="form-label" for="senha">{{ 'Senha temporária *' | t }}</label>
+            <div class="password-row">
+              <input
+                id="senha"
+                name="senhaTemporaria"
+                class="form-control"
+                [type]="showPassword() ? 'text' : 'password'"
+                [(ngModel)]="form.senhaTemporaria"
+                required
+                minlength="8"
+                maxlength="128"
+                autocomplete="new-password"
+                #senha="ngModel"
+                [class.is-invalid]="submitted && senha.invalid"
+              />
+              <button type="button" class="btn btn-secondary btn-sm" (click)="showPassword.set(!showPassword())">
+                {{ showPassword() ? ('Ocultar' | t) : ('Mostrar' | t) }}
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" (click)="generatePassword(false)">
+                {{ 'Gerar' | t }}
+              </button>
+            </div>
+            @if (submitted && senha.invalid) {
+              <span class="field-error">{{ 'Mínimo de 8 caracteres' | t }}</span>
+            }
+          </div>
+        }
+
         <div class="form-actions">
+          @if (editingUserId()) {
+            <button type="button" class="btn btn-secondary" (click)="cancelEdit(userForm)" [disabled]="saving()">
+              {{ 'Cancelar edição' | t }}
+            </button>
+          }
           <button type="submit" class="btn btn-primary btn-pill" [disabled]="saving() || !configured()">
-            {{ saving() ? ('Criando…' | t) : ('Criar usuário' | t) }}
+            @if (saving()) {
+              {{ (editingUserId() ? 'Salvando…' : 'Criando…') | t }}
+            } @else {
+              {{ (editingUserId() ? 'Salvar alterações' : 'Criar usuário') | t }}
+            }
           </button>
         </div>
       </form>
     </section>
 
-    <!-- Lista -->
+    <!-- Lista de Usuários com Busca, Filtros e Ações CRUD -->
     <section class="card" aria-labelledby="users-list-title">
-      <h2 id="users-list-title" class="card-title">{{ 'Criados pelo Finance' | t }}</h2>
+      <div class="list-header">
+        <div>
+          <h2 id="users-list-title" class="card-title">{{ 'Usuários Cadastrados' | t }}</h2>
+          <span class="muted">{{ '{n} usuário(s) exibido(s)' | t: { n: filteredUsers().length } }}</span>
+        </div>
+
+        <!-- Filtros rápidos -->
+        <div class="filter-pills" role="group" [attr.aria-label]="'Filtrar usuários' | t">
+          <button
+            type="button"
+            class="filter-pill"
+            [class.active]="statusFilter() === 'ALL'"
+            (click)="statusFilter.set('ALL')"
+          >
+            {{ 'Todos' | t }} ({{ totalCount() }})
+          </button>
+          <button
+            type="button"
+            class="filter-pill"
+            [class.active]="statusFilter() === 'ACTIVE'"
+            (click)="statusFilter.set('ACTIVE')"
+          >
+            {{ 'Ativos' | t }} ({{ activeCount() }})
+          </button>
+          <button
+            type="button"
+            class="filter-pill"
+            [class.active]="statusFilter() === 'ADMIN'"
+            (click)="statusFilter.set('ADMIN')"
+          >
+            {{ 'Admins' | t }} ({{ adminCount() }})
+          </button>
+          <button
+            type="button"
+            class="filter-pill"
+            [class.active]="statusFilter() === 'INACTIVE'"
+            (click)="statusFilter.set('INACTIVE')"
+          >
+            {{ 'Inativos' | t }} ({{ inactiveCount() }})
+          </button>
+        </div>
+      </div>
+
+      <!-- Campo de Busca -->
+      <div class="user-search-box">
+        <input
+          type="text"
+          class="form-control"
+          [ngModel]="searchQuery()"
+          (ngModelChange)="searchQuery.set($event)"
+          [placeholder]="'Pesquisar usuário por nome ou e-mail...' | t"
+        />
+        @if (searchQuery()) {
+          <button type="button" class="clear-search-btn" (click)="searchQuery.set('')" [title]="'Limpar busca' | t">
+            ✕
+          </button>
+        }
+      </div>
+
       @if (loading()) {
-        <p class="muted">{{ 'Carregando…' | t }}</p>
+        <p class="muted empty-msg">{{ 'Carregando…' | t }}</p>
       } @else if (users().length === 0) {
-        <p class="muted">{{ 'Nenhum usuário criado por aqui ainda.' | t }}</p>
+        <p class="muted empty-msg">{{ 'Nenhum usuário cadastrado por aqui ainda.' | t }}</p>
+      } @else if (filteredUsers().length === 0) {
+        <p class="muted empty-msg">{{ 'Nenhum usuário encontrado para o filtro informado.' | t }}</p>
       } @else {
         <ul class="user-list">
-          @for (u of users(); track u.id) {
-            <li class="user-row">
-              <span class="avatar" aria-hidden="true">{{ u.nome.charAt(0).toUpperCase() }}</span>
-              <div class="user-info">
-                <strong>{{ fullName(u) }}</strong>
-                <span class="muted">{{ u.email }}</span>
+          @for (u of filteredUsers(); track u.id) {
+            <li class="user-row" [class.inactive-user]="!u.ativo" [class.editing-row]="editingUserId() === u.id">
+              <div class="user-row-main">
+                <span class="avatar" [class.avatar-admin]="u.role === 'ROLE_FINANCE_ADMIN'" aria-hidden="true">
+                  {{ u.nome.charAt(0).toUpperCase() }}
+                </span>
+
+                <div class="user-info">
+                  <div class="user-name-line">
+                    <strong>{{ fullName(u) }}</strong>
+                    <span
+                      class="user-badge"
+                      [class.badge-admin]="u.role === 'ROLE_FINANCE_ADMIN'"
+                      [class.badge-user]="u.role !== 'ROLE_FINANCE_ADMIN'"
+                    >
+                      {{ (u.role === 'ROLE_FINANCE_ADMIN' ? 'Admin Finance' : 'Usuário') | t }}
+                    </span>
+                    <span class="user-badge" [class.badge-active]="u.ativo" [class.badge-inactive]="!u.ativo">
+                      {{ (u.ativo ? 'Ativo' : 'Inativo') | t }}
+                    </span>
+                    @if (u.trocaSenhaPendente) {
+                      <span class="user-badge badge-pending-pwd" [title]="'Troca de senha pendente no primeiro acesso' | t">
+                        {{ 'Senha temporária' | t }}
+                      </span>
+                    }
+                  </div>
+
+                  <div class="user-meta-line">
+                    <span class="muted">{{ u.email }}</span>
+                    <span class="muted">· {{ 'Criado em' | t }} {{ u.createdAt | appDate: 'short' : false }}</span>
+                  </div>
+                </div>
               </div>
-              <span class="muted date">{{ u.createdAt | appDate: 'short' : false }}</span>
+
+              <!-- Ações CRUD por Usuário -->
+              <div class="user-row-actions">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  (click)="startEdit(u)"
+                  [disabled]="!configured()"
+                >
+                  {{ 'Editar' | t }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  (click)="openResetPasswordModal(u)"
+                  [disabled]="!configured()"
+                >
+                  {{ 'Redefinir senha' | t }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-sm"
+                  (click)="toggleStatus(u)"
+                  [disabled]="!configured() || togglingUserId() === u.id"
+                >
+                  {{ (u.ativo ? 'Desativar' : 'Ativar') | t }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-danger btn-sm"
+                  (click)="openDeleteModal(u)"
+                  [disabled]="!configured()"
+                >
+                  {{ 'Excluir' | t }}
+                </button>
+              </div>
             </li>
           }
         </ul>
       }
     </section>
   </div>
+
+  <!-- Modal: Redefinir Senha Temporária -->
+  @if (resetTargetUser(); as target) {
+    <div class="modal-backdrop" (click)="closeResetPasswordModal()">
+      <div class="modal-content" (click)="$event.stopPropagation()">
+        <div class="modal-header">
+          <div>
+            <h3>{{ 'Redefinir senha temporária' | t }}</h3>
+            <p class="muted">{{ fullName(target) }} ({{ target.email }})</p>
+          </div>
+          <button type="button" class="btn-close" (click)="closeResetPasswordModal()">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <p class="modal-desc">
+            {{ 'Defina uma nova senha temporária. O usuário precisará escolher uma senha definitiva no próximo login.' | t }}
+          </p>
+
+          <div class="form-group">
+            <label class="form-label" for="resetSenha">{{ 'Nova senha temporária *' | t }}</label>
+            <div class="password-row">
+              <input
+                id="resetSenha"
+                type="text"
+                class="form-control"
+                [type]="showResetPassword() ? 'text' : 'password'"
+                [ngModel]="resetPasswordValue()"
+                (ngModelChange)="resetPasswordValue.set($event)"
+                minlength="8"
+                maxlength="128"
+              />
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                (click)="showResetPassword.set(!showResetPassword())"
+              >
+                {{ showResetPassword() ? ('Ocultar' | t) : ('Mostrar' | t) }}
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" (click)="generatePassword(true)">
+                {{ 'Gerar' | t }}
+              </button>
+            </div>
+            @if (resetSubmitted() && resetPasswordValue().length < 8) {
+              <span class="field-error">{{ 'Mínimo de 8 caracteres' | t }}</span>
+            }
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" (click)="closeResetPasswordModal()">
+            {{ 'Cancelar' | t }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary btn-pill"
+            [disabled]="savingReset() || resetPasswordValue().length < 8"
+            (click)="confirmResetPassword()"
+          >
+            {{ (savingReset() ? 'Salvando…' : 'Confirmar nova senha') | t }}
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Modal: Confirmar Exclusão de Usuário -->
+  <app-confirm-modal
+    [isOpen]="!!userToDelete()"
+    [title]="'Excluir usuário' | t"
+    [message]="'A conta de acesso será removida do Keycloak e da lista de usuários do Finance.' | t"
+    [itemName]="userToDelete() ? fullName(userToDelete()!) + ' (' + userToDelete()!.email + ')' : ''"
+    [confirmText]="'Excluir' | t"
+    [loading]="deleting()"
+    (confirm)="confirmDelete()"
+    (cancel)="userToDelete.set(null)"
+  ></app-confirm-modal>
 </div>

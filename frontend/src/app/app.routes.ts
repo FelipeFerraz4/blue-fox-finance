@@ -44,6 +44,15 @@ export const routes: Routes = [
       import('./features/pages/dashboard/dashboard.component').then((m) => m.DashboardComponent),
   },
   {
+    path: 'item-analysis',
+    canActivate: [authGuard],
+    data: { roles: FINANCE_ACCESS_ROLES },
+    loadComponent: () =>
+      import('./features/pages/item-analysis/item-analysis.component').then(
+        (m) => m.ItemAnalysisComponent,
+      ),
+  },
+  {
     path: 'expenses',
     canActivate: [authGuard],
     data: { roles: FINANCE_ACCESS_ROLES },
@@ -139,6 +148,7 @@ export const routes: Routes = [
   { path: 'lancamentos/novo', redirectTo: 'expenses/new', pathMatch: 'full' },
   { path: 'analytics', redirectTo: 'dashboard', pathMatch: 'full' },
   { path: 'analises', redirectTo: 'dashboard', pathMatch: 'full' },
+  { path: 'analise-itens', redirectTo: 'item-analysis', pathMatch: 'full' },
   { path: 'contas', redirectTo: 'bills', pathMatch: 'full' },
   { path: 'meios-pagamento', redirectTo: 'payment-methods', pathMatch: 'full' },
   { path: 'lojas', redirectTo: 'stores', pathMatch: 'full' },

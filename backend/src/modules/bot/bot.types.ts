@@ -97,6 +97,10 @@ export type ConversationState =
   | { flow: 'conta-valor'; nonce: string; occurrenceId: string; nome: string }
   /** Valor previsto do mês de uma conta (ex.: variável que chegou), antes de pagar */
   | { flow: 'conta-previsto'; nonce: string; occurrenceId: string; nome: string }
+  /** Busca e análise histórica por item (/buscar ou /analise) */
+  | { flow: 'buscar-item'; nonce: string; suggestions?: string[] }
+  /** Busca e análise histórica por loja (/loja ou /buscarloja) */
+  | { flow: 'buscar-loja'; nonce: string; suggestions?: string[] }
   | {
       flow: 'cadastro';
       nonce: string;

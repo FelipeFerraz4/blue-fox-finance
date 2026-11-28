@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { BillScheduleHelper } from '../../../common/helpers/bill-schedule.helper';
 import { BillOccurrenceView, BillsService } from '../../bills/bills.service';
 import { BotLinkService } from '../bot-link.service';
 import { BotFormat as F } from '../bot-format';
@@ -8,9 +9,9 @@ import { t } from '../../../common/i18n/translate';
 type ContaValorState = Extract<ConversationState, { flow: 'conta-valor' | 'conta-previsto' }>;
 
 /**
- * `/contas`: avisos de vencimento com botão "Confirmar pagamento" (o bot não paga
- * nada: só registra um pagamento que o usuário já fez) e "Informar valor" para conta
- * variável ainda sem valor no mês. Callbacks `c::<ação>:<id>`.
+ * `/contas`: visão completa das contas e faturas de cartão do mês atual (pagas e pendentes),
+ * mais atrasadas de meses anteriores, com botão "Confirmar pagamento" e "Informar valor"
+ * para conta variável ainda sem valor no mês. Callbacks `c::<ação>:<id>`.
  */
 @Injectable()
 export class BillsFlow {
@@ -26,24 +27,78 @@ export class BillsFlow {
   }
 
   async list(u: BotUser): Promise<BotReply[]> {
-    const alerts = await this.bills.getAlerts(u.userId);
-    const items = [...alerts.atrasadas, ...alerts.venceHoje, ...alerts.proximas];
-    if (!items.length) {
-      return [{ text: t('🎉 Nenhuma conta atrasada ou vencendo nos próximos dias.') }];
+    const month = BillScheduleHelper.currentMonth();
+    const overview = await this.bills.getOccurrences(u.userId, month);
+    const previousOverdue = overview.atrasadasAnteriores.filter(
+      (o) => !o.meioPagamentoId || (o.valor ?? 0) > 0,
+    );
+    const monthItems = overview.ocorrencias;
+
+    if (!previousOverdue.length && !monthItems.length) {
+      return [{ text: t('🎉 Nenhuma conta ou fatura cadastrada neste mês.') }];
     }
 
-    const lines = items.map((o) => `${this.icon(o)} <b>${F.esc(o.nome)}</b> · ${this.when(o)} · ${o.valor !== null ? F.brl(o.valor) : t('valor a informar')}`);
-    const buttons: BotButton[][] = [];
-    for (const o of items.slice(0, 10)) {
-      buttons.push([{ label: F.label(`${t('✅ Confirmar pagamento')} · ${o.nome}`, 40), data: `c::pay:${o.id}` }]);
-      if (o.valorVariavel && o.valor === null) buttons.push([BillsFlow.amountButton(o)]);
+    const lines: string[] = [];
+
+    if (previousOverdue.length > 0) {
+      lines.push(t('<b>Atrasadas de meses anteriores</b>'));
+      for (const o of previousOverdue) {
+        lines.push(this.formatOccurrenceLine(o));
+      }
+      lines.push('');
     }
+
+    lines.push(
+      `🧾 <b>${t('Contas e faturas de {mes}', { mes: F.monthName(month).toLowerCase() })}</b>`,
+    );
+    for (const o of monthItems) {
+      lines.push(this.formatOccurrenceLine(o));
+    }
+
+    const variableCount = monthItems.filter((o) => o.status !== 'PAGA' && o.valor === null).length;
+    const note = variableCount ? t(' ({n} sem valor)', { n: variableCount }) : '';
+    lines.push(
+      '',
+      t('Pago: {pago} · Falta: <b>{falta}</b>{nota}', {
+        pago: F.brl(overview.totais.pago),
+        falta: F.brl(overview.totais.pendente),
+        nota: note,
+      }),
+    );
+
+    const actionablePending = [
+      ...previousOverdue,
+      ...monthItems.filter(
+        (o) => o.status !== 'PAGA' && (!o.meioPagamentoId || (o.valor ?? 0) > 0),
+      ),
+    ];
+
+    const buttons: BotButton[][] = [];
+    for (const o of actionablePending.slice(0, 10)) {
+      buttons.push([
+        { label: F.label(`${t('✅ Confirmar pagamento')} · ${o.nome}`, 40), data: `c::pay:${o.id}` },
+      ]);
+      if (o.valorVariavel && o.valor === null) {
+        buttons.push([BillsFlow.amountButton(o)]);
+      }
+    }
+
+    if (buttons.length > 0) {
+      lines.push('', t('<i>Já pagou alguma? Toque para confirmar o pagamento.</i>'));
+    }
+
     return [
       {
-        text: `${t('<b>Contas a pagar</b>')}\n\n${lines.join('\n')}\n\n${t('<i>Já pagou alguma? Toque para confirmar o pagamento.</i>')}`,
-        buttons,
+        text: lines.join('\n'),
+        ...(buttons.length ? { buttons } : {}),
       },
     ];
+  }
+
+  private formatOccurrenceLine(o: BillOccurrenceView): string {
+    const cardBadge = o.meioPagamentoId ? '💳 ' : '';
+    const amount = o.valor !== null ? F.brl(o.valor) : t('valor a informar');
+    return `${this.icon(o)} ${cardBadge}<b>${F.esc(o.nome)}</b> · ${F.dayMonth(o.dataVencimento)} · ${amount} · ${this.when(o)}`;
   }
 
   async onCallback(u: BotUser, action: string, id?: string): Promise<BotReply[]> {
@@ -129,12 +184,35 @@ export class BillsFlow {
   }
 
   private icon(o: BillOccurrenceView) {
-    return o.status === 'ATRASADA' ? '🔴' : o.status === 'VENCE_HOJE' ? '🟠' : '🟡';
+    if (o.meioPagamentoId && o.status !== 'PAGA' && (o.valor ?? 0) <= 0) {
+      return '⚪';
+    }
+    switch (o.status) {
+      case 'PAGA':
+        return '✅';
+      case 'ATRASADA':
+        return '🔴';
+      case 'VENCE_HOJE':
+        return '🟠';
+      case 'PROXIMA':
+        return '🟡';
+      default:
+        return '⚪';
+    }
   }
 
   private when(o: BillOccurrenceView) {
+    if (o.status === 'PAGA') {
+      return o.pagoEm ? t('paga em {data}', { data: F.dayMonth(o.pagoEm) }) : t('paga');
+    }
+    if (o.meioPagamentoId && (o.valor ?? 0) <= 0) {
+      return t('sem fatura');
+    }
     if (o.status === 'ATRASADA') return t('atrasada {n}d', { n: Math.abs(o.diasParaVencer) });
     if (o.status === 'VENCE_HOJE') return t('vence hoje');
-    return o.diasParaVencer === 1 ? t('vence amanhã') : t('vence em {n} dias', { n: o.diasParaVencer });
+    if (o.status === 'PROXIMA') {
+      return o.diasParaVencer === 1 ? t('vence amanhã') : t('vence em {n} dias', { n: o.diasParaVencer });
+    }
+    return t('a pagar');
   }
 }

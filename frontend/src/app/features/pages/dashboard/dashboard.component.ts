@@ -129,6 +129,25 @@ export class DashboardComponent implements OnInit {
     );
   });
 
+  /** Resumo dos itens mais recorrentes no período filtrado, com link direto para a página dedicada /item-analysis. */
+  readonly topItemsSummary = computed(() => {
+    const map = new Map<string, { nome: string; categoria: string; count: number; total: number }>();
+    for (const f of this.store.filtered()) {
+      const key = f.nome.trim().toLowerCase();
+      const cur = map.get(key);
+      if (!cur) {
+        map.set(key, { nome: f.nome, categoria: f.categoria, count: 1, total: f.valor });
+      } else {
+        cur.count += 1;
+        cur.total += f.valor;
+      }
+    }
+    return [...map.values()]
+      .map((it) => ({ ...it, media: Number((it.total / it.count).toFixed(2)), total: Number(it.total.toFixed(2)) }))
+      .sort((a, b) => b.count - a.count || b.total - a.total)
+      .slice(0, 6);
+  });
+
   // ----- Lista de gastos ----------------------------------------------------
 
   readonly sortKey = signal<SortKey>('data');

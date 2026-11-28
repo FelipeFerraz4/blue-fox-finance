@@ -2,20 +2,33 @@ import { Injectable } from '@nestjs/common';
 import { TipoLancamento } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { BillOccurrenceView, BillsService } from '../../bills/bills.service';
+import { AnalyticsService } from '../../analytics/analytics.service';
 import { BillScheduleHelper } from '../../../common/helpers/bill-schedule.helper';
+import { BotLinkService } from '../bot-link.service';
 import { BotFormat as F } from '../bot-format';
-import { BotButton, BotReply, BotUser } from '../bot.types';
+import { BotButton, BotReply, BotUser, ConversationState } from '../bot.types';
 import { BillsFlow } from './bills.flow';
 import { t } from '../../../common/i18n/translate';
 
 type FutureInstallment = {
   valor: unknown;
   mesReferencia: string;
-  lancamento: { id: string; tipo: TipoLancamento; meioPagamento: { nome: string } };
+  lancamento: { id: string; tipo: TipoLancamento; meioPagamento: { id: string; nome: string } };
 };
 
-/** Contas fixas de um mês, sem as vinculadas a cartão (o valor delas são as parcelas, já somadas). */
-type MonthBills = { items: BillOccurrenceView[]; total: number; variable: number };
+/**
+ * Contas de um mês:
+ * - `allItems`: todas as contas do mês (contas fixas/variáveis + faturas de cartão), usadas na visão do mês atual.
+ * - `fixedItems`: apenas contas não vinculadas a cartão (usadas na soma dos meses futuros para não duplicar com as parcelas).
+ * - `cardByMethodId`: faturas de cartão indexadas por `meioPagamentoId` (para exibir vencimento e status nos meses futuros).
+ */
+type MonthBills = {
+  allItems: BillOccurrenceView[];
+  fixedItems: BillOccurrenceView[];
+  cardByMethodId: Map<string, BillOccurrenceView>;
+  fixedTotal: number;
+  fixedVariable: number;
+};
 
 const MAX_LISTED_BILLS = 6;
 const MAX_AMOUNT_BUTTONS = 6;
@@ -31,7 +44,344 @@ export class SummaryFlow {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bills: BillsService,
+    private readonly analytics: AnalyticsService,
+    private readonly link: BotLinkService,
   ) {}
+
+  // ---------------------------------------------------------------------------
+  // Busca e Análise por Item (/buscar ou /analise)
+  // ---------------------------------------------------------------------------
+
+  async startItemSearch(u: BotUser, args: string): Promise<BotReply[]> {
+    const query = args.trim();
+    if (query) {
+      return this.searchItem(u, query);
+    }
+
+    const catalog = await this.analytics.getItemCatalog(u.userId);
+    if (!catalog.length) {
+      return [{ text: t('Você ainda não tem lançamentos.') }];
+    }
+
+    const top5 = catalog.slice(0, 5);
+    const nonce = F.nonce();
+    await this.link.setState(u.canal, u.externalUserId, {
+      flow: 'buscar-item',
+      nonce,
+      suggestions: top5.map((it) => it.nome),
+    });
+
+    const buttons: BotButton[][] = [
+      ...top5.map((it, idx) => [
+        {
+          label: F.label(`🔎 ${it.nome} (${it.compras}x)`, 38),
+          data: `s:${nonce}:sug:${idx}`,
+        },
+      ]),
+      [{ label: t('❌ Cancelar'), data: `s:${nonce}:cancel` }],
+    ];
+
+    return [
+      {
+        text: `${t('🔍 <b>Busca e análise de item</b>')}\n${t('Digite o nome do item para ver o histórico, médias e lojas (ex.: <code>banana prata</code>) ou toque num dos mais comprados:')}`,
+        buttons,
+      },
+    ];
+  }
+
+  async onItemSearchText(
+    u: BotUser,
+    state: Extract<ConversationState, { flow: 'buscar-item' }>,
+    text: string,
+  ): Promise<BotReply[]> {
+    const query = text.trim();
+    if (!query) {
+      return this.startItemSearch(u, '');
+    }
+    await this.link.clearState(u.canal, u.externalUserId);
+    return this.searchItem(u, query);
+  }
+
+  async onItemSearchCallback(
+    u: BotUser,
+    state: ConversationState | null,
+    nonce: string,
+    action: string,
+    arg?: string,
+  ): Promise<BotReply[]> {
+    if (action === 'ask') {
+      return this.startItemSearch(u, '');
+    }
+    if (!state || state.flow !== 'buscar-item' || state.nonce !== nonce) {
+      return [{ text: t('Esse botão expirou. Use /buscar para pesquisar novamente.') }];
+    }
+    if (action === 'cancel') {
+      await this.link.clearState(u.canal, u.externalUserId);
+      return [{ text: t('Ok, cancelado.') }];
+    }
+    if (action === 'sug') {
+      const idx = Number(arg);
+      const chosen = state.suggestions?.[idx];
+      if (!chosen) return [{ text: t('Opção inválida.') }];
+      await this.link.clearState(u.canal, u.externalUserId);
+      return this.searchItem(u, chosen);
+    }
+    return [{ text: t('Opção inválida.') }];
+  }
+
+  async searchItem(u: BotUser, query: string): Promise<BotReply[]> {
+    const result = await this.analytics.analyzeItem(u.userId, query);
+
+    if (!result.encontrado) {
+      if (!result.sugestoes.length) {
+        return [{ text: t('Você ainda não tem lançamentos.') }];
+      }
+
+      const nonce = F.nonce();
+      await this.link.setState(u.canal, u.externalUserId, {
+        flow: 'buscar-item',
+        nonce,
+        suggestions: result.sugestoes.map((s) => s.nome),
+      });
+
+      const buttons: BotButton[][] = [
+        ...result.sugestoes.map((s, idx) => [
+          {
+            label: F.label(`🔎 ${s.nome} (${s.compras}x · ${F.brl(s.mediaValorUnitario)})`, 40),
+            data: `s:${nonce}:sug:${idx}`,
+          },
+        ]),
+        [{ label: t('❌ Cancelar'), data: `s:${nonce}:cancel` }],
+      ];
+
+      return [
+        {
+          text: [
+            t('🔎 Não encontrei lançamentos para <b>{termo}</b>.', { termo: F.esc(result.termo) }),
+            '',
+            t('<i>Opções mais semelhantes encontradas no seu histórico (toque em uma ou digite outro nome):</i>'),
+          ].join('\n'),
+          buttons,
+        },
+      ];
+    }
+
+    const r = result.resumo;
+    const lines: string[] = [
+      `🔍 <b>${F.esc(result.termo)}</b>`,
+      '',
+      `📦 ${t('Compras em {ano}: <b>{anoQtd}x</b> ({total}x no total)', { ano: result.anoReferencia, anoQtd: r.vezesCompradoAno, total: r.vezesCompradoTotal })}`,
+      `📅 ${t('Média por mês ({ano}): <b>{media}/mês</b>', { ano: result.anoReferencia, media: F.quantity(r.mediaComprasPorMes) })}`,
+      `⚖️ ${t('Média de qtd. por compra: <b>{qtd}</b>', { qtd: F.quantity(r.mediaQuantidadePorCompra) })}`,
+      `🏷️ ${t('Média valor unitário: <b>{media}</b> (mín. {min} · máx. {max})', { media: F.brl(r.mediaValorUnitario), min: F.brl(r.menorValorUnitario), max: F.brl(r.maiorValorUnitario) })}`,
+      `💰 ${t('Média valor total: <b>{media}</b> (total: <b>{total}</b>)', { media: F.brl(r.mediaValorTotal), total: F.brl(r.gastoTotal) })}`,
+    ];
+
+    if (result.porLoja.length > 0) {
+      lines.push('', `🏪 <b>${t('Por loja')}</b>`);
+      for (const s of result.porLoja.slice(0, 5)) {
+        lines.push(
+          `• <b>${F.esc(s.loja)}</b>: ${s.compras}x · ${t('unit. médio')} ${F.brl(s.mediaValorUnitario)} · ${F.brl(s.valorTotal)}`,
+        );
+      }
+    }
+
+    const maxRows = 12;
+    lines.push('', `🧾 <b>${t('Lançamentos encontrados')} (${result.lancamentos.length})</b>`);
+    for (const [idx, l] of result.lancamentos.slice(0, maxRows).entries()) {
+      lines.push(
+        `${idx + 1}. ${F.date(l.data)} · <b>${F.esc(l.nome)}</b> · ${F.esc(l.loja)}\n    ${F.quantity(l.quantidade)} × ${F.brl(l.valorUnitario)} = <b>${F.brl(l.valorTotal)}</b>`,
+      );
+    }
+    if (result.lancamentos.length > maxRows) {
+      lines.push(`<i>${t('e mais {n} lançamento(s)...', { n: result.lancamentos.length - maxRows })}</i>`);
+    }
+
+    return [
+      {
+        text: lines.join('\n'),
+        buttons: [
+          [
+            { label: t('🔍 Buscar outro item'), data: 's::ask' },
+            { label: t('🏪 Buscar loja'), data: 'l::ask' },
+          ],
+        ],
+      },
+    ];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Busca e Análise por Loja (/loja ou /buscarloja)
+  // ---------------------------------------------------------------------------
+
+  async startStoreSearch(u: BotUser, args: string): Promise<BotReply[]> {
+    const query = args.trim();
+    if (query) {
+      return this.searchStore(u, query);
+    }
+
+    const catalog = await this.analytics.getStoreCatalog(u.userId);
+    if (!catalog.length) {
+      return [{ text: t('Você ainda não tem lançamentos.') }];
+    }
+
+    const top5 = catalog.slice(0, 5);
+    const nonce = F.nonce();
+    await this.link.setState(u.canal, u.externalUserId, {
+      flow: 'buscar-loja',
+      nonce,
+      suggestions: top5.map((st) => st.loja),
+    });
+
+    const buttons: BotButton[][] = [
+      ...top5.map((st, idx) => [
+        {
+          label: F.label(`🏪 ${st.loja} (${st.compras}x · ${F.brl(st.gastoTotal)})`, 40),
+          data: `l:${nonce}:sug:${idx}`,
+        },
+      ]),
+      [{ label: t('❌ Cancelar'), data: `l:${nonce}:cancel` }],
+    ];
+
+    return [
+      {
+        text: `${t('🏪 <b>Busca e análise de loja</b>')}\n${t('Digite o nome da loja para ver o resumo, compras agrupadas, itens e parcelas ou toque numa das mais frequentes:')}`,
+        buttons,
+      },
+    ];
+  }
+
+  async onStoreSearchText(
+    u: BotUser,
+    state: Extract<ConversationState, { flow: 'buscar-loja' }>,
+    text: string,
+  ): Promise<BotReply[]> {
+    const query = text.trim();
+    if (!query) {
+      return this.startStoreSearch(u, '');
+    }
+    await this.link.clearState(u.canal, u.externalUserId);
+    return this.searchStore(u, query);
+  }
+
+  async onStoreSearchCallback(
+    u: BotUser,
+    state: ConversationState | null,
+    nonce: string,
+    action: string,
+    arg?: string,
+  ): Promise<BotReply[]> {
+    if (action === 'ask') {
+      return this.startStoreSearch(u, '');
+    }
+    if (!state || state.flow !== 'buscar-loja' || state.nonce !== nonce) {
+      return [{ text: t('Esse botão expirou. Use /loja para pesquisar novamente.') }];
+    }
+    if (action === 'cancel') {
+      await this.link.clearState(u.canal, u.externalUserId);
+      return [{ text: t('Ok, cancelado.') }];
+    }
+    if (action === 'sug') {
+      const idx = Number(arg);
+      const chosen = state.suggestions?.[idx];
+      if (!chosen) return [{ text: t('Opção inválida.') }];
+      await this.link.clearState(u.canal, u.externalUserId);
+      return this.searchStore(u, chosen);
+    }
+    return [{ text: t('Opção inválida.') }];
+  }
+
+  async searchStore(u: BotUser, query: string): Promise<BotReply[]> {
+    const result = await this.analytics.analyzeStore(u.userId, query);
+
+    if (!result.encontrado) {
+      if (!result.sugestoes.length) {
+        return [{ text: t('Você ainda não tem lançamentos.') }];
+      }
+
+      const nonce = F.nonce();
+      await this.link.setState(u.canal, u.externalUserId, {
+        flow: 'buscar-loja',
+        nonce,
+        suggestions: result.sugestoes.map((s) => s.loja),
+      });
+
+      const buttons: BotButton[][] = [
+        ...result.sugestoes.map((s, idx) => [
+          {
+            label: F.label(`🏪 ${s.loja} (${s.compras}x · ${F.brl(s.gastoTotal)})`, 40),
+            data: `l:${nonce}:sug:${idx}`,
+          },
+        ]),
+        [{ label: t('❌ Cancelar'), data: `l:${nonce}:cancel` }],
+      ];
+
+      return [
+        {
+          text: [
+            t('🔎 Não encontrei compras para a loja <b>{termo}</b>.', { termo: F.esc(result.termo) }),
+            '',
+            t('<i>Lojas mais semelhantes encontradas no seu histórico (toque em uma ou digite outro nome):</i>'),
+          ].join('\n'),
+          buttons,
+        },
+      ];
+    }
+
+    const r = result.resumo;
+    const lines: string[] = [
+      `🏪 <b>${F.esc(result.termo)}</b>`,
+      '',
+      `🛍️ ${t('Compras em {ano}: <b>{anoQtd}x</b> ({total}x no total)', { ano: result.anoReferencia, anoQtd: r.vezesCompradoAno, total: r.vezesCompradoTotal })}`,
+      `📅 ${t('Média por mês ({ano}): <b>{media}/mês</b>', { ano: result.anoReferencia, media: F.quantity(r.mediaComprasPorMes) })}`,
+      `📦 ${t('Média de itens por compra: <b>{qtd}</b> ({total} itens)', { qtd: F.quantity(r.mediaItensPorCompra), total: r.totalItensLancados })}`,
+      `🏷️ ${t('Ticket médio por compra: <b>{media}</b> (mín. {min} · máx. {max})', { media: F.brl(r.ticketMedioPorCompra), min: F.brl(r.menorCompra), max: F.brl(r.maiorCompra) })}`,
+      `💰 ${t('Total gasto na loja: <b>{total}</b> ({ano}: {valorAno})', { total: F.brl(r.gastoTotal), ano: result.anoReferencia, valorAno: F.brl(r.gastoAno) })}`,
+    ];
+
+    if (result.porMeioPagamento.length > 0) {
+      lines.push('', `💳 <b>${t('Por meio de pagamento')}</b>`);
+      for (const pm of result.porMeioPagamento.slice(0, 4)) {
+        lines.push(`• <b>${F.esc(pm.meioPagamento)}</b>: ${pm.compras}x · ${F.brl(pm.valorTotal)}`);
+      }
+    }
+
+    const maxPurchases = 8;
+    lines.push('', `🧾 <b>${t('Compras agrupadas')} (${result.comprasAgrupadas.length})</b>`);
+    for (const [idx, c] of result.comprasAgrupadas.slice(0, maxPurchases).entries()) {
+      const paymentInfo =
+        c.tipo === TipoLancamento.PARCELADO && c.numeroParcelas > 1
+          ? `${F.esc(c.meioPagamento)} · ${c.numeroParcelas}x ${F.brl(c.valorParcela)} (${c.parcelasPagas}/${c.numeroParcelas} ${t('paga(s)')})`
+          : `${F.esc(c.meioPagamento)} · ${t('À Vista')}`;
+
+      lines.push(
+        `${idx + 1}. <b>${F.date(c.data)}</b> · ${F.esc(c.loja)} · ${c.quantidadeItens} ${t('item(ns)')} · <b>${F.brl(c.valorTotal)}</b>\n    💳 ${paymentInfo}`,
+      );
+      for (const it of c.itens.slice(0, 4)) {
+        lines.push(
+          `    ◦ ${F.esc(it.nome)}: ${F.quantity(it.quantidade)} × ${F.brl(it.valorUnitario)} = ${F.brl(it.valorTotal)}`,
+        );
+      }
+      if (c.itens.length > 4) {
+        lines.push(`    ◦ <i>${t('e mais {n} item(ns)...', { n: c.itens.length - 4 })}</i>`);
+      }
+    }
+    if (result.comprasAgrupadas.length > maxPurchases) {
+      lines.push(`<i>${t('e mais {n} compra(s)...', { n: result.comprasAgrupadas.length - maxPurchases })}</i>`);
+    }
+
+    return [
+      {
+        text: lines.join('\n'),
+        buttons: [
+          [
+            { label: t('🏪 Buscar outra loja'), data: 'l::ask' },
+            { label: t('🔍 Buscar item'), data: 's::ask' },
+          ],
+        ],
+      },
+    ];
+  }
 
   async summary(u: BotUser): Promise<BotReply[]> {
     const month = BillScheduleHelper.currentMonth();
@@ -53,7 +403,7 @@ export class SummaryFlow {
         select: {
           valor: true,
           mesReferencia: true,
-          lancamento: { select: { id: true, tipo: true, meioPagamento: { select: { nome: true } } } },
+          lancamento: { select: { id: true, tipo: true, meioPagamento: { select: { id: true, nome: true } } } },
         },
       }),
       this.bills.getAlerts(u.userId),
@@ -94,32 +444,54 @@ export class SummaryFlow {
       lines.push('', t('🔔 {n} conta(s) precisando de atenção{atrasadas}. Veja em /contas', { n: alerts.total, atrasadas: overdue }));
     }
 
-    const buttons = this.amountButtons(currentBills, upcomingBills[0], next);
-    if (buttons.length) lines.push('', t('<i>Chegou a conta de valor variável? Toque para informar o valor do mês.</i>'));
+    const amountBtns = this.amountButtons(currentBills, upcomingBills[0], next);
+    if (amountBtns.length) {
+      lines.push('', t('<i>Chegou a conta de valor variável? Toque para informar o valor do mês.</i>'));
+    }
+    const hasPendingInMonth = currentBills.allItems.some(
+      (o) => o.status !== 'PAGA' && (!o.meioPagamentoId || (o.valor ?? 0) > 0),
+    );
+    const buttons: BotButton[][] = [
+      ...amountBtns,
+      ...(hasPendingInMonth || alerts.total > 0
+        ? [[{ label: t('🔔 Ver e pagar contas'), data: 'c::list' }]]
+        : []),
+    ];
     return [{ text: lines.join('\n'), ...(buttons.length ? { buttons } : {}) }];
   }
 
   private async monthBills(userId: string, month: string): Promise<MonthBills> {
     const { ocorrencias } = await this.bills.getOccurrences(userId, month);
-    const items = ocorrencias.filter((o) => !o.meioPagamentoId);
+    const fixedItems = ocorrencias.filter((o) => !o.meioPagamentoId);
+    const cardByMethodId = new Map<string, BillOccurrenceView>();
+    for (const o of ocorrencias) {
+      if (o.meioPagamentoId) {
+        cardByMethodId.set(o.meioPagamentoId, o);
+      }
+    }
     return {
-      items,
-      total: items.reduce((sum, o) => sum + (o.valor ?? 0), 0),
-      variable: items.filter((o) => o.valor === null).length,
+      allItems: ocorrencias,
+      fixedItems,
+      cardByMethodId,
+      fixedTotal: fixedItems.reduce((sum, o) => sum + (o.valor ?? 0), 0),
+      fixedVariable: fixedItems.filter((o) => o.valor === null).length,
     };
   }
 
-  /** Contas fixas do mês atual, uma a uma, com vencimento e situação, e os totais. */
+  /** Contas fixas e faturas de cartão do mês atual, uma a uma, com vencimento, situação e totais. */
   private currentBillsLines(bills: MonthBills, month: string): string[] {
-    if (!bills.items.length) return [];
-    const paid = bills.items.filter((o) => o.status === 'PAGA');
-    const pending = bills.items.filter((o) => o.status !== 'PAGA');
+    if (!bills.allItems.length) return [];
+    const paid = bills.allItems.filter((o) => o.status === 'PAGA');
+    const pending = bills.allItems.filter((o) => o.status !== 'PAGA');
     const sum = (list: BillOccurrenceView[]) => list.reduce((acc, o) => acc + (o.valor ?? 0), 0);
 
-    const lines = ['', t('🧾 <b>Contas fixas de {mes}</b>', { mes: F.monthName(month).toLowerCase() })];
-    for (const o of bills.items) {
+    const lines = ['', t('🧾 <b>Contas e faturas de {mes}</b>', { mes: F.monthName(month).toLowerCase() })];
+    for (const o of bills.allItems) {
       const value = o.valor === null ? t('valor a informar') : F.brl(o.valor);
-      lines.push(`${this.billIcon(o)} ${F.esc(o.nome)} · ${F.dayMonth(o.dataVencimento)} · ${value} · ${this.billStatus(o)}`);
+      const cardBadge = o.meioPagamentoId ? '💳 ' : '';
+      lines.push(
+        `${this.billIcon(o)} ${cardBadge}${F.esc(o.nome)} · ${F.dayMonth(o.dataVencimento)} · ${value} · ${this.billStatus(o)}`,
+      );
     }
     const variable = pending.filter((o) => o.valor === null).length;
     const note = variable ? t(' ({n} sem valor)', { n: variable }) : '';
@@ -128,6 +500,9 @@ export class SummaryFlow {
   }
 
   private billIcon(o: BillOccurrenceView): string {
+    if (o.meioPagamentoId && o.status !== 'PAGA' && (o.valor ?? 0) <= 0) {
+      return '⚪';
+    }
     switch (o.status) {
       case 'PAGA':
         return '✅';
@@ -143,13 +518,19 @@ export class SummaryFlow {
   }
 
   private billStatus(o: BillOccurrenceView): string {
+    if (o.status === 'PAGA') {
+      return o.pagoEm ? t('paga em {data}', { data: F.dayMonth(o.pagoEm) }) : t('paga');
+    }
+    if (o.meioPagamentoId && (o.valor ?? 0) <= 0) {
+      return t('sem fatura');
+    }
     switch (o.status) {
-      case 'PAGA':
-        return o.pagoEm ? t('paga em {data}', { data: F.dayMonth(o.pagoEm) }) : t('paga');
       case 'ATRASADA':
         return t('atrasada');
       case 'VENCE_HOJE':
         return t('vence hoje');
+      case 'PROXIMA':
+        return o.diasParaVencer === 1 ? t('vence amanhã') : t('vence em {n} dias', { n: o.diasParaVencer });
       default:
         return t('a pagar');
     }
@@ -159,8 +540,8 @@ export class SummaryFlow {
   private amountButtons(current: MonthBills, next: MonthBills, nextMonth: string): BotButton[][] {
     const shortMonth = F.monthName(nextMonth).slice(0, 3).toLowerCase();
     const candidates = [
-      ...current.items.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o)),
-      ...next.items.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o, ` (${shortMonth})`)),
+      ...current.fixedItems.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o)),
+      ...next.fixedItems.filter((o) => o.status !== 'PAGA' && o.valorVariavel).map((o) => BillsFlow.amountButton(o, ` (${shortMonth})`)),
     ];
     return candidates.slice(0, MAX_AMOUNT_BUTTONS).map((b) => [b]);
   }
@@ -172,7 +553,7 @@ export class SummaryFlow {
   private futureLines(future: FutureInstallment[], months: string[], bills: MonthBills[]): string[] {
     const [next] = months;
     const byMonth = new Map<string, number>();
-    const nextByMethod = new Map<string, number>();
+    const nextByMethod = new Map<string, { id: string; nome: string; total: number }>();
     const openPlans = new Set<string>();
     let installmentsTotal = 0;
     let lastMonth = next;
@@ -181,33 +562,42 @@ export class SummaryFlow {
       installmentsTotal += value;
       byMonth.set(p.mesReferencia, (byMonth.get(p.mesReferencia) ?? 0) + value);
       if (p.mesReferencia === next) {
-        const method = p.lancamento.meioPagamento.nome;
-        nextByMethod.set(method, (nextByMethod.get(method) ?? 0) + value);
+        const mp = p.lancamento.meioPagamento;
+        const curr = nextByMethod.get(mp.id) ?? { id: mp.id, nome: mp.nome, total: 0 };
+        curr.total += value;
+        nextByMethod.set(mp.id, curr);
       }
       if (p.lancamento.tipo === TipoLancamento.PARCELADO) openPlans.add(p.lancamento.id);
       if (p.mesReferencia > lastMonth) lastMonth = p.mesReferencia;
     }
 
-    if (!future.length && bills.every((b) => !b.items.length)) {
+    if (!future.length && bills.every((b) => !b.fixedItems.length)) {
       return [t('🗓️ <b>Gastos futuros</b>'), t('Nada previsto a partir de {mes}.', { mes: F.monthName(next).toLowerCase() })];
     }
 
-    const variableNote = (b: MonthBills) => (b.variable ? t(' · {n} de valor variável fora da soma', { n: b.variable }) : '');
+    const variableNote = (b: MonthBills) => (b.fixedVariable ? t(' · {n} de valor variável fora da soma', { n: b.fixedVariable }) : '');
     const lines = [t('🗓️ <b>Gastos futuros</b>')];
 
     // Próximo mês em detalhe
     const nextBills = bills[0];
-    lines.push(`${F.monthName(next)}: <b>${F.brl((byMonth.get(next) ?? 0) + nextBills.total)}</b>${variableNote(nextBills)}`);
-    for (const [method, value] of [...nextByMethod.entries()].sort((a, b) => b[1] - a[1])) {
-      lines.push(`  • ${F.esc(method)}: ${F.brl(value)}`);
+    lines.push(`${F.monthName(next)}: <b>${F.brl((byMonth.get(next) ?? 0) + nextBills.fixedTotal)}</b>${variableNote(nextBills)}`);
+    for (const mp of [...nextByMethod.values()].sort((a, b) => b.total - a.total)) {
+      const cardBill = nextBills.cardByMethodId.get(mp.id);
+      if (cardBill) {
+        lines.push(
+          `  • 💳 ${F.esc(mp.nome)} (${F.dayMonth(cardBill.dataVencimento)}): ${F.brl(mp.total)} · ${this.billStatus(cardBill)}`,
+        );
+      } else {
+        lines.push(`  • ${F.esc(mp.nome)}: ${F.brl(mp.total)}`);
+      }
     }
-    if (nextBills.items.length) {
-      lines.push(`  • ${t('Contas fixas: {valor} ({n})', { valor: F.brl(nextBills.total), n: nextBills.items.length })}`);
-      for (const o of nextBills.items.slice(0, MAX_LISTED_BILLS)) {
+    if (nextBills.fixedItems.length) {
+      lines.push(`  • ${t('Contas fixas: {valor} ({n})', { valor: F.brl(nextBills.fixedTotal), n: nextBills.fixedItems.length })}`);
+      for (const o of nextBills.fixedItems.slice(0, MAX_LISTED_BILLS)) {
         const value = o.valor === null ? t('valor variável') : F.brl(o.valor);
         lines.push(`      ◦ ${F.esc(o.nome)} (${F.dayMonth(o.dataVencimento)}): ${value}`);
       }
-      const hidden = nextBills.items.length - MAX_LISTED_BILLS;
+      const hidden = nextBills.fixedItems.length - MAX_LISTED_BILLS;
       if (hidden > 0) lines.push(`      ◦ ${t('e mais {n}', { n: hidden })}`);
     }
 
@@ -215,12 +605,12 @@ export class SummaryFlow {
     months.slice(1).forEach((m, i) => {
       const parcelas = byMonth.get(m) ?? 0;
       const b = bills[i + 1];
-      if (parcelas + b.total === 0 && !b.variable) return;
+      if (parcelas + b.fixedTotal === 0 && !b.fixedVariable) return;
       const parts = [
         parcelas > 0 && t('parcelas {valor}', { valor: F.brl(parcelas) }),
-        b.items.length && t('contas {valor}', { valor: F.brl(b.total) }),
+        b.fixedItems.length && t('contas {valor}', { valor: F.brl(b.fixedTotal) }),
       ].filter(Boolean);
-      lines.push(`${F.monthName(m)}: ${F.brl(parcelas + b.total)} (${parts.join(' + ')})${variableNote(b)}`);
+      lines.push(`${F.monthName(m)}: ${F.brl(parcelas + b.fixedTotal)} (${parts.join(' + ')})${variableNote(b)}`);
     });
 
     if (future.length) {
