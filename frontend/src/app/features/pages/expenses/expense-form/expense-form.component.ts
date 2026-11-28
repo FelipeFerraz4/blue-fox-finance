@@ -8,11 +8,13 @@ import { PaymentMethodsService } from '../../../../core/services/payment-methods
 import { StoresService } from '../../../../core/services/stores/stores.service';
 import { BuyersService } from '../../../../core/services/buyers/buyers.service';
 import { CategoriesService } from '../../../../core/services/categories/categories.service';
+import { AnalyticsService } from '../../../../core/services/analytics/analytics.service';
 import { ExpensePreferencesService } from '../../../../core/services/expense-preferences/expense-preferences.service';
 import { PaymentMethod } from '../../../../shared/model/types/payment-method.model';
 import { Store } from '../../../../shared/model/types/store.model';
 import { Buyer } from '../../../../shared/model/types/buyer.model';
 import { CategoriaItem } from '../../../../shared/model/types/category.model';
+import { ItemCatalogEntry } from '../../../../shared/model/types/analytics.model';
 import { CreateLancamentoDto, PreviewInstallmentItem, TipoLancamento } from '../../../../shared/model/types/lancamento.model';
 import { SearchableDropdownComponent, DropdownOption } from '../../../../shared/components/general/searchable-dropdown';
 import { I18N } from '../../../../core/i18n/i18n.pipes';
@@ -292,14 +294,19 @@ export interface ExpenseItemForm {
                   <div class="form-row">
                     <div class="form-group flex-2">
                       <label class="form-label">{{ 'Nome *' | t }}</label>
-                      <input
-                        type="text"
-                        [name]="'item_nome_' + item.id"
+                      <app-searchable-dropdown
+                        [options]="itemNameDropdownOptions"
                         [(ngModel)]="item.nome"
-                        [class.is-invalid]="formSubmitted && (!item.nome || !item.nome.trim())"
-                        class="form-control"
-                        [placeholder]="'ex: Teclado Mecânico, Arroz 5kg, Remédio...' | t"
-                      />
+                        [name]="'item_nome_' + item.id"
+                        [placeholder]="'Selecione ou digite o nome do item...' | t"
+                        searchPlaceholder="Pesquisar ou digitar novo item..."
+                        [allowCreate]="true"
+                        [createOnBlur]="true"
+                        createOptionText="+ Novo item:"
+                        (valueChange)="onItemNameSelected(item, $event)"
+                        (createNew)="onItemNameCreateNew(item, $event)"
+                        [invalid]="formSubmitted && (!item.nome || !item.nome.trim())"
+                      ></app-searchable-dropdown>
                       <span *ngIf="formSubmitted && (!item.nome || !item.nome.trim())" class="field-error-msg">
                         {{ 'Informe o nome do item' | t }}
                       </span>
@@ -858,7 +865,7 @@ export interface ExpenseItemForm {
       border-radius: 14px;
       box-shadow: 0 2px 10px rgba(0, 74, 173, 0.04);
       padding: 0;
-      overflow: hidden;
+      overflow: visible;
       transition: border-color 0.2s ease, box-shadow 0.2s ease;
     }
 
@@ -874,6 +881,7 @@ export interface ExpenseItemForm {
       padding: 0.75rem 1.25rem;
       background: var(--surface-2);
       border-bottom: 1px solid rgba(0, 74, 173, 0.08);
+      border-radius: 14px 14px 0 0;
     }
 
     .item-header-left {
@@ -1398,6 +1406,8 @@ export class ExpenseFormComponent implements OnInit {
   ];
 
   itemCategoriesList: CategoriaItem[] = [];
+  itemCatalog: ItemCatalogEntry[] = [];
+  itemNameDropdownOptions: DropdownOption[] = [];
 
   constructor(
     private readonly expensesService: ExpensesService,
@@ -1405,6 +1415,7 @@ export class ExpenseFormComponent implements OnInit {
     private readonly storesService: StoresService,
     private readonly buyersService: BuyersService,
     private readonly categoriesService: CategoriesService,
+    private readonly analyticsService: AnalyticsService,
     private readonly preferencesService: ExpensePreferencesService,
     private readonly router: Router,
   ) {}
@@ -1423,6 +1434,7 @@ export class ExpenseFormComponent implements OnInit {
     this.loadBuyers();
     this.loadPaymentMethods();
     this.loadItemCategories();
+    this.loadItemCatalog();
   }
 
   private applyDefaultsFromPreferences(): void {
@@ -1459,6 +1471,74 @@ export class ExpenseFormComponent implements OnInit {
       next: (cats) => (this.itemCategoriesList = cats),
       error: (err) => console.error('Erro ao buscar categorias de itens:', err),
     });
+  }
+
+  loadItemCatalog() {
+    this.analyticsService.getItemCatalog().subscribe({
+      next: (items) => {
+        this.itemCatalog = items;
+        this.rebuildItemNameOptions();
+      },
+      error: () => {
+        this.itemCatalog = [];
+        this.rebuildItemNameOptions();
+      },
+    });
+  }
+
+  private rebuildItemNameOptions() {
+    this.itemNameDropdownOptions = this.itemCatalog.map((entry) => ({
+      value: entry.nome,
+      label: entry.nome,
+      sublabel: entry.categoria
+        ? `${entry.categoria} · ${t('Último')}: ${formatMoney(entry.ultimoValorUnitario)}`
+        : `${t('Último')}: ${formatMoney(entry.ultimoValorUnitario)}`,
+      badge: entry.compras > 0 ? `${entry.compras}x` : t('Novo'),
+      badgeColor: entry.compras > 0 ? 'primary' : 'success',
+    }));
+  }
+
+  /** Seleciona item existente e sugere a categoria caso ainda não preenchida. */
+  onItemNameSelected(item: ExpenseItemForm, value: string | null) {
+    const nome = (value ?? '').trim();
+    if (!nome) return;
+    const match = this.itemCatalog.find(
+      (entry) => entry.nome.toLowerCase() === nome.toLowerCase(),
+    );
+    if (
+      match?.categoria &&
+      (!item.categoria || !item.categoria.trim()) &&
+      this.itemCategoriesList.some((c) => c.nome === match.categoria)
+    ) {
+      item.categoria = match.categoria;
+    }
+  }
+
+  /** "+ Novo item": mantém o nome digitado pelo usuário sem exigir cadastro prévio. */
+  onItemNameCreateNew(item: ExpenseItemForm, name: string) {
+    const nome = name.trim();
+    if (!nome) return;
+    item.nome = nome;
+
+    const exists = this.itemCatalog.some(
+      (entry) => entry.nome.toLowerCase() === nome.toLowerCase(),
+    );
+    if (!exists) {
+      this.itemCatalog = [
+        {
+          nome,
+          categoria: item.categoria || '',
+          compras: 0,
+          quantidadeTotal: 0,
+          gastoTotal: 0,
+          mediaValorUnitario: 0,
+          ultimoValorUnitario: 0,
+          ultimaCompra: new Date().toISOString(),
+        },
+        ...this.itemCatalog,
+      ];
+      this.rebuildItemNameOptions();
+    }
   }
 
   trackByItemId(index: number, item: ExpenseItemForm): string {
