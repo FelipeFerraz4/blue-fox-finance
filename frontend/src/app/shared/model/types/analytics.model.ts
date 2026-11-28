@@ -152,3 +152,100 @@ export interface ItemAnalysisResult {
   lancamentos: ItemOccurrenceRow[];
   sugestoes: ItemCatalogEntry[];
 }
+
+export type AnalysisTabMode = 'item' | 'store';
+
+export interface StoreCatalogEntry {
+  loja: string;
+  categoriaLoja: string | null;
+  compras: number;
+  totalItens: number;
+  gastoTotal: number;
+  ticketMedio: number;
+  ultimaCompra: string;
+}
+
+export interface StorePurchaseInstallment {
+  numero: number;
+  totalParcelas: number;
+  valor: number;
+  dataVencimento: string;
+  mesReferencia: string;
+  pago: boolean;
+}
+
+export interface StorePurchaseItem {
+  id: string;
+  nome: string;
+  categoria: string;
+  quantidade: number;
+  valorUnitario: number;
+  valorTotal: number;
+}
+
+export interface StorePurchaseGroup {
+  id: string;
+  data: string;
+  loja: string;
+  categoriaLoja: string | null;
+  comprador: string;
+  meioPagamento: string;
+  modalidade: ModalidadePagamento;
+  tipo: TipoLancamento;
+  numeroParcelas: number;
+  valorParcela: number;
+  parcelasPagas: number;
+  quantidadeItens: number;
+  quantidadeUnidades: number;
+  valorTotal: number;
+  itens: StorePurchaseItem[];
+  parcelas: StorePurchaseInstallment[];
+}
+
+export interface StoreTopItemSummary {
+  nome: string;
+  categoria: string;
+  compras: number;
+  quantidadeTotal: number;
+  valorTotal: number;
+  mediaValorUnitario: number;
+}
+
+export interface StorePaymentMethodSummary {
+  meioPagamento: string;
+  modalidade: ModalidadePagamento;
+  compras: number;
+  valorTotal: number;
+}
+
+export interface StoreAnalysisResult {
+  termo: string;
+  anoReferencia: number;
+  anosDisponiveis: number[];
+  encontrado: boolean;
+  resumo: {
+    vezesCompradoAno: number;
+    vezesCompradoTotal: number;
+    mediaComprasPorMes: number;
+    mediaItensPorCompra: number;
+    mediaUnidadesPorCompra: number;
+    totalItensLancados: number;
+    quantidadeTotalUnidades: number;
+    ticketMedioPorCompra: number;
+    menorCompra: number;
+    maiorCompra: number;
+    gastoTotal: number;
+    gastoAno: number;
+  };
+  agrupamentoSugerido: ItemPeriodGranularity;
+  seriesTemporais: {
+    mensal: ItemPeriodBucket[];
+    bimestral: ItemPeriodBucket[];
+    trimestral: ItemPeriodBucket[];
+    anual: ItemPeriodBucket[];
+  };
+  principaisItens: StoreTopItemSummary[];
+  porMeioPagamento: StorePaymentMethodSummary[];
+  comprasAgrupadas: StorePurchaseGroup[];
+  sugestoes: StoreCatalogEntry[];
+}

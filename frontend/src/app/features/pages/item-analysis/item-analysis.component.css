@@ -10,6 +10,48 @@
   font-size: 0.82rem;
 }
 
+.header-right-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* ---------- Abas Por Item / Por Loja ---------- */
+.analysis-tabs {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.28rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.analysis-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.48rem 1rem;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.analysis-tab-btn:hover {
+  color: var(--text-strong);
+}
+
+.analysis-tab-btn.active {
+  background: linear-gradient(135deg, #004aad 0%, #0b5fd1 100%);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 74, 173, 0.25);
+}
+
 /* ---------- Card de Busca ---------- */
 .search-card {
   display: flex;
@@ -241,6 +283,327 @@
   flex-shrink: 0;
 }
 
+.inline-link-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--link);
+  font-weight: 700;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inline-link-btn:hover {
+  text-decoration: underline;
+}
+
+/* ---------- Resumo de Meios de Pagamento na Loja ---------- */
+.payment-methods-summary {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.pm-summary-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.pm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.pm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+
+/* ---------- Accordion de Compras Agrupadas na Loja ---------- */
+.purchase-accordion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.purchase-accordion-item {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.purchase-accordion-item.expanded {
+  border-color: var(--border-brand);
+  box-shadow: 0 4px 16px rgba(11, 19, 43, 0.06);
+}
+
+.purchase-accordion-header {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0.95rem 1.15rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.purchase-accordion-header:hover {
+  background: var(--surface-2);
+}
+
+.purchase-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.purchase-date-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 10px;
+  background: var(--surface-brand);
+  color: var(--link);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+
+.purchase-store-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.purchase-store-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.purchase-store-name {
+  font-size: 0.96rem;
+  color: var(--text-strong);
+}
+
+.purchase-items-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.purchase-header-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.85rem;
+}
+
+.purchase-payment-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.pm-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.installment-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(235, 104, 52, 0.12);
+  color: #c2410c;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.installment-badge.avista {
+  background: rgba(12, 163, 12, 0.12);
+  color: #15803d;
+}
+
+.installment-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.55rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.installment-status-badge.all-paid {
+  background: rgba(12, 163, 12, 0.12);
+  border-color: rgba(12, 163, 12, 0.25);
+  color: #15803d;
+}
+
+.purchase-total-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.purchase-total-value {
+  font-family: var(--font-headers);
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.accordion-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  transition: transform 0.2s ease;
+}
+
+.accordion-chevron.rotated {
+  transform: rotate(180deg);
+  background: var(--surface-brand);
+  color: var(--link);
+}
+
+.purchase-accordion-body {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  padding: 0.9rem 1.15rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.inner-items-table {
+  background: var(--surface);
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.installments-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-top: 0.25rem;
+}
+
+.installments-breakdown-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--text-strong);
+}
+
+.installments-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 0.55rem;
+}
+
+.installment-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.installment-chip.paid {
+  border-color: rgba(12, 163, 12, 0.35);
+  background: rgba(12, 163, 12, 0.05);
+}
+
+.inst-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.inst-status {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.installment-chip.paid .inst-status {
+  background: rgba(12, 163, 12, 0.16);
+  color: #15803d;
+}
+
+.inst-value {
+  font-weight: 700;
+  color: var(--text-strong);
+  font-size: 0.92rem;
+}
+
+.inst-meta {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
 /* ---------- Sugestões quando não encontra ---------- */
 .not-found-card {
   display: flex;
@@ -329,7 +692,7 @@
 
 .tag {
   display: inline-block;
-  margin-left: 0.45rem;
+  margin-left: 0.35rem;
   padding: 0.1rem 0.45rem;
   border-radius: 6px;
   background: var(--surface-brand);
@@ -390,5 +753,9 @@
   .kpi-featured {
     grid-column: 1 / -1;
   }
-}
 
+  .purchase-header-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

@@ -6,6 +6,8 @@ import {
   AnalyticsOverview,
   ItemAnalysisResult,
   ItemCatalogEntry,
+  StoreAnalysisResult,
+  StoreCatalogEntry,
 } from '../../../shared/model/types/analytics.model';
 import { environment } from '../../../../environments/environment';
 
@@ -32,5 +34,17 @@ export class AnalyticsService {
       params = params.set('year', year);
     }
     return this.http.get<ItemAnalysisResult>(`${this.baseUrl}/item-search`, { params });
+  }
+
+  getStoreCatalog(): Observable<StoreCatalogEntry[]> {
+    return this.http.get<StoreCatalogEntry[]>(`${this.baseUrl}/stores`);
+  }
+
+  analyzeStore(q: string, year?: number | null): Observable<StoreAnalysisResult> {
+    let params = new HttpParams().set('q', q);
+    if (year) {
+      params = params.set('year', year);
+    }
+    return this.http.get<StoreAnalysisResult>(`${this.baseUrl}/store-search`, { params });
   }
 }

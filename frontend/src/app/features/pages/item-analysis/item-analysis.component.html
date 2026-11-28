@@ -1,5 +1,5 @@
 <div class="item-analysis-page">
-  <!-- Cabeçalho -->
+  <!-- Cabeçalho + Abas Por Item / Por Loja -->
   <div class="page-header">
     <div class="page-header-content">
       <div class="title-with-pill">
@@ -9,262 +9,679 @@
             <line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
         </div>
-        <h1 class="page-title">{{ 'Busca & Análise de Itens' | t }}</h1>
+        <h1 class="page-title">{{ 'Busca & Análise de Itens e Lojas' | t }}</h1>
       </div>
       <p class="page-subtitle">
-        {{ 'Pesquise qualquer produto ou item para analisar recorrência, preço unitário médio, comparativo por loja e histórico completo de compras' | t }}
+        {{
+          activeTab() === 'item'
+            ? ('Pesquise qualquer produto ou item para analisar recorrência, preço unitário médio, comparativo por loja e histórico completo de compras' | t)
+            : ('Pesquise qualquer loja ou estabelecimento para analisar frequência, ticket médio, evolução de gastos e compras agrupadas com itens e parcelas' | t)
+        }}
       </p>
     </div>
 
-    <a routerLink="/dashboard" class="btn btn-secondary btn-pill">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <polyline points="15 18 9 12 15 6" />
-      </svg>
-      <span>{{ 'Dashboard' | t }}</span>
-    </a>
-  </div>
-
-  <!-- Card de Busca com Seletor Inteligente e Atalhos -->
-  <div class="card search-card">
-    <div class="search-row">
-      <div class="search-input-col">
-        <label class="form-label">{{ 'Selecione ou pesquise um item' | t }}</label>
-        <app-searchable-dropdown
-          [options]="dropdownOptions()"
-          [value]="selectedQuery()"
-          (valueChange)="onSelectOption($event)"
-          [placeholder]="'Ex: Banana Prata, Arroz, Leite...' | t"
-          [searchPlaceholder]="'Digite o nome do item (ex: banana prata)...' | t"
-          [allowCreate]="true"
-          [createOnBlur]="false"
-          [createOptionText]="'🔍 Buscar todos os itens com:' | t"
-          (createNew)="onSearchCustomTerm($event)"
-          [loading]="loadingCatalog()"
-        ></app-searchable-dropdown>
+    <div class="header-right-actions">
+      <!-- Seletor de Abas: Por Item | Por Loja -->
+      <div class="analysis-tabs" role="tablist" [attr.aria-label]="'Modo de análise' | t">
+        <button
+          type="button"
+          role="tab"
+          class="analysis-tab-btn"
+          [class.active]="activeTab() === 'item'"
+          [attr.aria-selected]="activeTab() === 'item'"
+          (click)="setTab('item')"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+            <line x1="7" y1="7" x2="7.01" y2="7" />
+          </svg>
+          <span>{{ 'Por Item' | t }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="analysis-tab-btn"
+          [class.active]="activeTab() === 'store'"
+          [attr.aria-selected]="activeTab() === 'store'"
+          (click)="setTab('store')"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <polyline points="9 22 9 12 15 12 15 22" />
+          </svg>
+          <span>{{ 'Por Loja' | t }}</span>
+        </button>
       </div>
 
-      @if (analysis(); as data) {
-        @if (data.anosDisponiveis.length > 0) {
-          <div class="year-filter-col">
-            <label class="form-label">{{ 'Período' | t }}</label>
-            <div class="year-pills" role="group" [attr.aria-label]="'Ano' | t">
-              <button
-                type="button"
-                class="pill-btn"
-                [class.active]="selectedYear() === null"
-                (click)="selectYear(null)"
-              >
-                {{ 'Histórico completo' | t }}
-              </button>
-              @for (y of data.anosDisponiveis; track y) {
+      <a routerLink="/dashboard" class="btn btn-secondary btn-pill">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+        <span>{{ 'Dashboard' | t }}</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- ABA 1: ANÁLISE POR ITEM                                               -->
+  <!-- ===================================================================== -->
+  @if (activeTab() === 'item') {
+    <!-- Card de Busca de Item -->
+    <div class="card search-card">
+      <div class="search-row">
+        <div class="search-input-col">
+          <label class="form-label">{{ 'Selecione ou pesquise um item' | t }}</label>
+          <app-searchable-dropdown
+            [options]="dropdownOptions()"
+            [value]="selectedQuery()"
+            (valueChange)="onSelectOption($event)"
+            [placeholder]="'Ex: Banana Prata, Arroz, Leite...' | t"
+            [searchPlaceholder]="'Digite o nome do item (ex: banana prata)...' | t"
+            [allowCreate]="true"
+            [createOnBlur]="false"
+            [createOptionText]="'🔍 Buscar todos os itens com:' | t"
+            (createNew)="onSearchCustomTerm($event)"
+            [loading]="loadingCatalog()"
+          ></app-searchable-dropdown>
+        </div>
+
+        @if (analysis(); as data) {
+          @if (data.anosDisponiveis.length > 0) {
+            <div class="year-filter-col">
+              <label class="form-label">{{ 'Período' | t }}</label>
+              <div class="year-pills" role="group" [attr.aria-label]="'Ano' | t">
                 <button
                   type="button"
                   class="pill-btn"
-                  [class.active]="selectedYear() === y"
-                  (click)="selectYear(y)"
+                  [class.active]="selectedYear() === null"
+                  (click)="selectYear(null)"
                 >
-                  {{ y }}
+                  {{ 'Histórico completo' | t }}
                 </button>
-              }
+                @for (y of data.anosDisponiveis; track y) {
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    [class.active]="selectedYear() === y"
+                    (click)="selectYear(y)"
+                  >
+                    {{ y }}
+                  </button>
+                }
+              </div>
             </div>
-          </div>
+          }
         }
+      </div>
+
+      @if (topItems().length > 0) {
+        <div class="quick-items-row">
+          <span class="quick-label">{{ 'Mais comprados:' | t }}</span>
+          @for (item of topItems(); track item.nome) {
+            <button
+              type="button"
+              class="quick-chip"
+              [class.active]="selectedQuery().toLowerCase() === item.nome.toLowerCase()"
+              (click)="onSelectOption(item.nome)"
+            >
+              {{ item.nome }} <span class="quick-count">{{ item.compras }}x</span>
+            </button>
+          }
+        </div>
       }
     </div>
 
-    @if (topItems().length > 0) {
-      <div class="quick-items-row">
-        <span class="quick-label">{{ 'Mais comprados:' | t }}</span>
-        @for (item of topItems(); track item.nome) {
-          <button
-            type="button"
-            class="quick-chip"
-            [class.active]="selectedQuery().toLowerCase() === item.nome.toLowerCase()"
-            (click)="onSelectOption(item.nome)"
-          >
-            {{ item.nome }} <span class="quick-count">{{ item.compras }}x</span>
-          </button>
-        }
+    @if (error()) {
+      <div class="error-banner" role="alert">
+        <span>{{ error() }}</span>
+        <button class="btn btn-secondary btn-sm" (click)="search(selectedQuery())">{{ 'Recarregar' | t }}</button>
       </div>
     }
-  </div>
 
-  @if (error()) {
-    <div class="error-banner" role="alert">
-      <span>{{ error() }}</span>
-      <button class="btn btn-secondary btn-sm" (click)="search(selectedQuery())">{{ 'Recarregar' | t }}</button>
-    </div>
-  }
-
-  @if (loadingAnalysis()) {
-    <div class="card loading-state">
-      <span class="mini-spinner"></span>
-      <p>{{ 'Carregando...' | t }}</p>
-    </div>
-  } @else if (analysis(); as data) {
-    @if (!data.encontrado) {
-      <!-- Estado sem resultados + Top 5 recomendações mais semelhantes -->
-      <div class="card not-found-card">
-        <h3>{{ 'Não encontramos lançamentos para "{termo}"' | t: { termo: data.termo } }}</h3>
-        @if (data.sugestoes.length > 0) {
-          <p class="muted">{{ 'Opções mais semelhantes encontradas no seu histórico:' | t }}</p>
-          <div class="suggestions-list">
-            @for (sug of data.sugestoes; track sug.nome) {
-              <button type="button" class="suggestion-btn" (click)="onSelectOption(sug.nome)">
-                <strong>{{ sug.nome }}</strong>
-                <span class="suggestion-meta">{{ sug.categoria }} · {{ sug.compras }}x · {{ sug.mediaValorUnitario | money }}</span>
-              </button>
-            }
-          </div>
-        }
+    @if (loadingAnalysis()) {
+      <div class="card loading-state">
+        <span class="mini-spinner"></span>
+        <p>{{ 'Carregando...' | t }}</p>
       </div>
-    } @else {
-      @let r = data.resumo;
-
-      <!-- 5 Cards de Resumo (KPIs no topo) -->
-      <div class="kpi-grid">
-        <div class="kpi kpi-featured">
-          <span class="kpi-label">{{ 'Compras em {ano}' | t: { ano: data.anoReferencia } }}</span>
-          <strong class="kpi-value">{{ r.vezesCompradoAno }}x</strong>
-          <span class="kpi-sub">{{ '{n}x no histórico total' | t: { n: r.vezesCompradoTotal } }}</span>
-        </div>
-
-        <div class="kpi">
-          <span class="kpi-label">{{ 'Média por mês' | t }}</span>
-          <strong class="kpi-value">{{ r.mediaComprasPorMes | appNumber: 0 : 2 }}<small>/{{ 'mês' | t }}</small></strong>
-          <span class="kpi-sub">{{ 'Frequência em {ano}' | t: { ano: data.anoReferencia } }}</span>
-        </div>
-
-        <div class="kpi">
-          <span class="kpi-label">{{ 'Média de qtd. por compra' | t }}</span>
-          <strong class="kpi-value">{{ r.mediaQuantidadePorCompra | appNumber: 0 : 3 }}</strong>
-          <span class="kpi-sub">{{ 'Qtd. acumulada: {qtd}' | t: { qtd: (r.quantidadeTotal | appNumber: 0 : 3) } }}</span>
-        </div>
-
-        <div class="kpi">
-          <span class="kpi-label">{{ 'Média do valor unitário' | t }}</span>
-          <strong class="kpi-value">{{ r.mediaValorUnitario | money }}</strong>
-          <span class="kpi-sub">
-            {{ 'Mín' | t }}: {{ r.menorValorUnitario | money }} · {{ 'Máx' | t }}: {{ r.maiorValorUnitario | money }}
-          </span>
-        </div>
-
-        <div class="kpi">
-          <span class="kpi-label">{{ 'Média do valor total' | t }}</span>
-          <strong class="kpi-value">{{ r.mediaValorTotal | money }}</strong>
-          <span class="kpi-sub">{{ 'Total gasto: {valor}' | t: { valor: (r.gastoTotal | money) } }}</span>
-        </div>
-      </div>
-
-      <!-- Gráficos de Barra Lateral -->
-      <div class="charts-grid">
-        <!-- Gráfico 1: Barra lateral por Mês / Bimestre / Trimestre / Ano -->
-        <app-chart-card [title]="'Evolução de gastos do item' | t" [empty]="activePeriodBuckets().length === 0">
-          <div card-actions class="granularity-switch" role="group" [attr.aria-label]="'Agrupamento' | t">
-            @for (opt of granularityOptions; track opt.key) {
-              <button
-                type="button"
-                class="gran-btn"
-                [class.active]="granularity() === opt.key"
-                (click)="setGranularity(opt.key)"
-              >
-                {{ opt.label | t }}
-              </button>
-            }
-          </div>
-          <div
-            echarts
-            class="chart"
-            [style.height]="periodChartHeight()"
-            [options]="periodChartOptions()"
-            role="img"
-            [attr.aria-label]="'Evolução de gastos do item' | t"
-          ></div>
-        </app-chart-card>
-
-        <!-- Gráfico 2: Comparativo por Loja (Barra Lateral + Preço Unitário Médio) -->
-        <app-chart-card [title]="'Comparativo por loja' | t" [empty]="data.porLoja.length === 0">
-          <div
-            echarts
-            class="chart"
-            [style.height]="storeChartHeight()"
-            [options]="storeChartOptions()"
-            role="img"
-            [attr.aria-label]="'Comparativo por loja' | t"
-          ></div>
-
-          @if (data.porLoja.length > 0) {
-            <ul class="store-price-list">
-              @for (s of data.porLoja.slice(0, 6); track s.loja) {
-                <li>
-                  <div class="store-main">
-                    <strong>{{ s.loja }}</strong>
-                    <span class="muted">{{ '{n} compra(s)' | t: { n: s.compras } }} · {{ 'Qtd' | t }}: {{ s.quantidadeTotal | appNumber: 0 : 3 }}</span>
-                  </div>
-                  <div class="store-side">
-                    <strong>{{ s.mediaValorUnitario | money }} <small class="muted">/un.</small></strong>
-                    <span class="muted">{{ 'Total:' | t }} {{ s.valorTotal | money }}</span>
-                  </div>
-                </li>
+    } @else if (analysis(); as data) {
+      @if (!data.encontrado) {
+        <div class="card not-found-card">
+          <h3>{{ 'Não encontramos lançamentos para "{termo}"' | t: { termo: data.termo } }}</h3>
+          @if (data.sugestoes.length > 0) {
+            <p class="muted">{{ 'Opções mais semelhantes encontradas no seu histórico:' | t }}</p>
+            <div class="suggestions-list">
+              @for (sug of data.sugestoes; track sug.nome) {
+                <button type="button" class="suggestion-btn" (click)="onSelectOption(sug.nome)">
+                  <strong>{{ sug.nome }}</strong>
+                  <span class="suggestion-meta">{{ sug.categoria }} · {{ sug.compras }}x · {{ sug.mediaValorUnitario | money }}</span>
+                </button>
               }
-            </ul>
+            </div>
+          }
+        </div>
+      } @else {
+        @let r = data.resumo;
+
+        <!-- 5 Cards de Resumo do Item -->
+        <div class="kpi-grid">
+          <div class="kpi kpi-featured">
+            <span class="kpi-label">{{ 'Compras em {ano}' | t: { ano: data.anoReferencia } }}</span>
+            <strong class="kpi-value">{{ r.vezesCompradoAno }}x</strong>
+            <span class="kpi-sub">{{ '{n}x no histórico total' | t: { n: r.vezesCompradoTotal } }}</span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Média por mês' | t }}</span>
+            <strong class="kpi-value">{{ r.mediaComprasPorMes | appNumber: 0 : 2 }}<small>/{{ 'mês' | t }}</small></strong>
+            <span class="kpi-sub">{{ 'Frequência em {ano}' | t: { ano: data.anoReferencia } }}</span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Média de qtd. por compra' | t }}</span>
+            <strong class="kpi-value">{{ r.mediaQuantidadePorCompra | appNumber: 0 : 3 }}</strong>
+            <span class="kpi-sub">{{ 'Qtd. acumulada: {qtd}' | t: { qtd: (r.quantidadeTotal | appNumber: 0 : 3) } }}</span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Média do valor unitário' | t }}</span>
+            <strong class="kpi-value">{{ r.mediaValorUnitario | money }}</strong>
+            <span class="kpi-sub">
+              {{ 'Mín' | t }}: {{ r.menorValorUnitario | money }} · {{ 'Máx' | t }}: {{ r.maiorValorUnitario | money }}
+            </span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Média do valor total' | t }}</span>
+            <strong class="kpi-value">{{ r.mediaValorTotal | money }}</strong>
+            <span class="kpi-sub">{{ 'Total gasto: {valor}' | t: { valor: (r.gastoTotal | money) } }}</span>
+          </div>
+        </div>
+
+        <!-- Gráficos de Barra Lateral do Item -->
+        <div class="charts-grid">
+          <app-chart-card [title]="'Evolução de gastos do item' | t" [empty]="activePeriodBuckets().length === 0">
+            <div card-actions class="granularity-switch" role="group" [attr.aria-label]="'Agrupamento' | t">
+              @for (opt of granularityOptions; track opt.key) {
+                <button
+                  type="button"
+                  class="gran-btn"
+                  [class.active]="granularity() === opt.key"
+                  (click)="setGranularity(opt.key)"
+                >
+                  {{ opt.label | t }}
+                </button>
+              }
+            </div>
+            <div
+              echarts
+              class="chart"
+              [style.height]="periodChartHeight()"
+              [options]="periodChartOptions()"
+              role="img"
+              [attr.aria-label]="'Evolução de gastos do item' | t"
+            ></div>
+          </app-chart-card>
+
+          <app-chart-card [title]="'Comparativo por loja' | t" [empty]="data.porLoja.length === 0">
+            <div
+              echarts
+              class="chart"
+              [style.height]="storeChartHeight()"
+              [options]="storeChartOptions()"
+              role="img"
+              [attr.aria-label]="'Comparativo por loja' | t"
+            ></div>
+
+            @if (data.porLoja.length > 0) {
+              <ul class="store-price-list">
+                @for (s of data.porLoja.slice(0, 6); track s.loja) {
+                  <li>
+                    <div class="store-main">
+                      <button type="button" class="inline-link-btn" (click)="openStoreAnalysis(s.loja)">
+                        {{ s.loja }} ↗
+                      </button>
+                      <span class="muted">{{ '{n} compra(s)' | t: { n: s.compras } }} · {{ 'Qtd' | t }}: {{ s.quantidadeTotal | appNumber: 0 : 3 }}</span>
+                    </div>
+                    <div class="store-side">
+                      <strong>{{ s.mediaValorUnitario | money }} <small class="muted">/un.</small></strong>
+                      <span class="muted">{{ 'Total:' | t }} {{ s.valorTotal | money }}</span>
+                    </div>
+                  </li>
+                }
+              </ul>
+            }
+          </app-chart-card>
+        </div>
+
+        <!-- Lista Completa de Lançamentos do Item -->
+        <app-chart-card
+          [title]="('Lançamentos encontrados' | t) + ' (' + data.lancamentos.length + ')'"
+          [empty]="data.lancamentos.length === 0"
+        >
+          <div class="table-wrap">
+            <table class="facts-table">
+              <thead>
+                <tr>
+                  <th>{{ 'Data da Compra' | t }}</th>
+                  <th>{{ 'Item' | t }}</th>
+                  <th>{{ 'Loja' | t }}</th>
+                  <th class="num">{{ 'Quantidade' | t }}</th>
+                  <th class="num">{{ 'Valor Unitário' | t }}</th>
+                  <th class="num">{{ 'Valor Total' | t }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of pageRows(); track row.id) {
+                  <tr>
+                    <td>{{ formatDate(row.data) }}</td>
+                    <td>
+                      <strong>{{ row.nome }}</strong>
+                      <span class="tag">{{ row.categoria }}</span>
+                    </td>
+                    <td>
+                      <button type="button" class="inline-link-btn" (click)="openStoreAnalysis(row.loja)">
+                        {{ row.loja }}
+                      </button>
+                    </td>
+                    <td class="num">{{ row.quantidade | appNumber: 0 : 3 }}</td>
+                    <td class="num">{{ row.valorUnitario | money }}</td>
+                    <td class="num"><strong>{{ row.valorTotal | money }}</strong></td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          @if (totalPages() > 1) {
+            <div class="pager">
+              <button class="btn btn-secondary btn-sm" (click)="goToPage(-1)" [disabled]="page() <= 1">
+                {{ 'Anterior' | t }}
+              </button>
+              <span class="muted">{{ 'Página {n} de {total}' | t: { n: page(), total: totalPages() } }}</span>
+              <button class="btn btn-secondary btn-sm" (click)="goToPage(1)" [disabled]="page() >= totalPages()">
+                {{ 'Próxima' | t }}
+              </button>
+            </div>
           }
         </app-chart-card>
+      }
+    } @else if (!loadingCatalog() && catalog().length === 0) {
+      <div class="card empty-state">
+        <p>{{ 'Você ainda não tem lançamentos.' | t }}</p>
+        <a routerLink="/expenses/new" class="btn btn-primary btn-pill">{{ 'Novo Lançamento' | t }}</a>
       </div>
+    }
+  }
 
-      <!-- Lista Completa de Lançamentos do Item -->
-      <app-chart-card
-        [title]="('Lançamentos encontrados' | t) + ' (' + data.lancamentos.length + ')'"
-        [empty]="data.lancamentos.length === 0"
-      >
-        <div class="table-wrap">
-          <table class="facts-table">
-            <thead>
-              <tr>
-                <th>{{ 'Data da Compra' | t }}</th>
-                <th>{{ 'Item' | t }}</th>
-                <th>{{ 'Loja' | t }}</th>
-                <th class="num">{{ 'Quantidade' | t }}</th>
-                <th class="num">{{ 'Valor Unitário' | t }}</th>
-                <th class="num">{{ 'Valor Total' | t }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (row of pageRows(); track row.id) {
-                <tr>
-                  <td>{{ formatDate(row.data) }}</td>
-                  <td>
-                    <strong>{{ row.nome }}</strong>
-                    <span class="tag">{{ row.categoria }}</span>
-                  </td>
-                  <td>{{ row.loja }}</td>
-                  <td class="num">{{ row.quantidade | appNumber: 0 : 3 }}</td>
-                  <td class="num">{{ row.valorUnitario | money }}</td>
-                  <td class="num"><strong>{{ row.valorTotal | money }}</strong></td>
-                </tr>
-              }
-            </tbody>
-          </table>
+  <!-- ===================================================================== -->
+  <!-- ABA 2: ANÁLISE POR LOJA (COM COMPRAS AGRUPADAS EM ACCORDION)          -->
+  <!-- ===================================================================== -->
+  @if (activeTab() === 'store') {
+    <!-- Card de Busca de Loja -->
+    <div class="card search-card">
+      <div class="search-row">
+        <div class="search-input-col">
+          <label class="form-label">{{ 'Selecione ou pesquise uma loja' | t }}</label>
+          <app-searchable-dropdown
+            [options]="storeDropdownOptions()"
+            [value]="selectedStoreQuery()"
+            (valueChange)="onSelectStoreOption($event)"
+            [placeholder]="'Ex: Atacadão, Amazon, Farmácia...' | t"
+            [searchPlaceholder]="'Digite o nome da loja...' | t"
+            [allowCreate]="true"
+            [createOnBlur]="false"
+            [createOptionText]="'🔍 Buscar todas as lojas com:' | t"
+            (createNew)="onSearchCustomStoreTerm($event)"
+            [loading]="loadingStoreCatalog()"
+          ></app-searchable-dropdown>
         </div>
 
-        @if (totalPages() > 1) {
-          <div class="pager">
-            <button class="btn btn-secondary btn-sm" (click)="goToPage(-1)" [disabled]="page() <= 1">
-              {{ 'Anterior' | t }}
-            </button>
-            <span class="muted">{{ 'Página {n} de {total}' | t: { n: page(), total: totalPages() } }}</span>
-            <button class="btn btn-secondary btn-sm" (click)="goToPage(1)" [disabled]="page() >= totalPages()">
-              {{ 'Próxima' | t }}
-            </button>
-          </div>
+        @if (storeAnalysis(); as sData) {
+          @if (sData.anosDisponiveis.length > 0) {
+            <div class="year-filter-col">
+              <label class="form-label">{{ 'Período' | t }}</label>
+              <div class="year-pills" role="group" [attr.aria-label]="'Ano' | t">
+                <button
+                  type="button"
+                  class="pill-btn"
+                  [class.active]="selectedStoreYear() === null"
+                  (click)="selectStoreYear(null)"
+                >
+                  {{ 'Histórico completo' | t }}
+                </button>
+                @for (y of sData.anosDisponiveis; track y) {
+                  <button
+                    type="button"
+                    class="pill-btn"
+                    [class.active]="selectedStoreYear() === y"
+                    (click)="selectStoreYear(y)"
+                  >
+                    {{ y }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
         }
-      </app-chart-card>
-    }
-  } @else if (!loadingCatalog() && catalog().length === 0) {
-    <div class="card empty-state">
-      <p>{{ 'Você ainda não tem lançamentos.' | t }}</p>
-      <a routerLink="/expenses/new" class="btn btn-primary btn-pill">{{ 'Novo Lançamento' | t }}</a>
+      </div>
+
+      @if (topStores().length > 0) {
+        <div class="quick-items-row">
+          <span class="quick-label">{{ 'Lojas mais frequentes:' | t }}</span>
+          @for (st of topStores(); track st.loja) {
+            <button
+              type="button"
+              class="quick-chip"
+              [class.active]="selectedStoreQuery().toLowerCase() === st.loja.toLowerCase()"
+              (click)="onSelectStoreOption(st.loja)"
+            >
+              {{ st.loja }} <span class="quick-count">{{ st.compras }}x</span>
+            </button>
+          }
+        </div>
+      }
     </div>
+
+    @if (storeError()) {
+      <div class="error-banner" role="alert">
+        <span>{{ storeError() }}</span>
+        <button class="btn btn-secondary btn-sm" (click)="searchStore(selectedStoreQuery())">{{ 'Recarregar' | t }}</button>
+      </div>
+    }
+
+    @if (loadingStoreAnalysis()) {
+      <div class="card loading-state">
+        <span class="mini-spinner"></span>
+        <p>{{ 'Carregando...' | t }}</p>
+      </div>
+    } @else if (storeAnalysis(); as sData) {
+      @if (!sData.encontrado) {
+        <!-- Estado sem resultados + Top 5 lojas semelhantes -->
+        <div class="card not-found-card">
+          <h3>{{ 'Não encontramos compras para a loja "{termo}"' | t: { termo: sData.termo } }}</h3>
+          @if (sData.sugestoes.length > 0) {
+            <p class="muted">{{ 'Lojas mais semelhantes encontradas no seu histórico:' | t }}</p>
+            <div class="suggestions-list">
+              @for (sug of sData.sugestoes; track sug.loja) {
+                <button type="button" class="suggestion-btn" (click)="onSelectStoreOption(sug.loja)">
+                  <strong>{{ sug.loja }}</strong>
+                  <span class="suggestion-meta">
+                    {{ sug.categoriaLoja || ('Sem categoria' | t) }} · {{ sug.compras }}x · {{ sug.gastoTotal | money }}
+                  </span>
+                </button>
+              }
+            </div>
+          }
+        </div>
+      } @else {
+        @let sr = sData.resumo;
+
+        <!-- 5 Cards de Resumo da Loja -->
+        <div class="kpi-grid">
+          <div class="kpi kpi-featured">
+            <span class="kpi-label">{{ 'Compras em {ano}' | t: { ano: sData.anoReferencia } }}</span>
+            <strong class="kpi-value">{{ sr.vezesCompradoAno }}x</strong>
+            <span class="kpi-sub">{{ '{n}x no histórico total' | t: { n: sr.vezesCompradoTotal } }}</span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Média por mês' | t }}</span>
+            <strong class="kpi-value">{{ sr.mediaComprasPorMes | appNumber: 0 : 2 }}<small>/{{ 'mês' | t }}</small></strong>
+            <span class="kpi-sub">{{ 'Frequência em {ano}' | t: { ano: sData.anoReferencia } }}</span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Média de itens por compra' | t }}</span>
+            <strong class="kpi-value">{{ sr.mediaItensPorCompra | appNumber: 0 : 2 }}</strong>
+            <span class="kpi-sub">{{ '{n} itens lançados no total' | t: { n: sr.totalItensLancados } }}</span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Ticket médio por compra' | t }}</span>
+            <strong class="kpi-value">{{ sr.ticketMedioPorCompra | money }}</strong>
+            <span class="kpi-sub">
+              {{ 'Mín' | t }}: {{ sr.menorCompra | money }} · {{ 'Máx' | t }}: {{ sr.maiorCompra | money }}
+            </span>
+          </div>
+
+          <div class="kpi">
+            <span class="kpi-label">{{ 'Total gasto na loja' | t }}</span>
+            <strong class="kpi-value">{{ sr.gastoTotal | money }}</strong>
+            <span class="kpi-sub">{{ 'Em {ano}: {valor}' | t: { ano: sData.anoReferencia, valor: (sr.gastoAno | money) } }}</span>
+          </div>
+        </div>
+
+        <!-- Gráficos de Barra Lateral da Loja -->
+        <div class="charts-grid">
+          <!-- Gráfico 1: Evolução de Gastos na Loja por Mês / Bimestre / Trimestre / Ano -->
+          <app-chart-card [title]="'Evolução de gastos na loja' | t" [empty]="activeStorePeriodBuckets().length === 0">
+            <div card-actions class="granularity-switch" role="group" [attr.aria-label]="'Agrupamento' | t">
+              @for (opt of granularityOptions; track opt.key) {
+                <button
+                  type="button"
+                  class="gran-btn"
+                  [class.active]="storeGranularity() === opt.key"
+                  (click)="setStoreGranularity(opt.key)"
+                >
+                  {{ opt.label | t }}
+                </button>
+              }
+            </div>
+            <div
+              echarts
+              class="chart"
+              [style.height]="storePeriodChartHeight()"
+              [options]="storePeriodChartOptions()"
+              role="img"
+              [attr.aria-label]="'Evolução de gastos na loja' | t"
+            ></div>
+          </app-chart-card>
+
+          <!-- Gráfico 2: Principais Itens Comprados na Loja + Meios de Pagamento -->
+          <app-chart-card [title]="'Principais itens comprados na loja' | t" [empty]="sData.principaisItens.length === 0">
+            <div
+              echarts
+              class="chart"
+              [style.height]="storeTopItemsChartHeight()"
+              [options]="storeTopItemsChartOptions()"
+              role="img"
+              [attr.aria-label]="'Principais itens comprados na loja' | t"
+            ></div>
+
+            @if (sData.porMeioPagamento.length > 0) {
+              <div class="payment-methods-summary">
+                <span class="pm-summary-title">{{ 'Meios de pagamento utilizados:' | t }}</span>
+                <div class="pm-chips">
+                  @for (pm of sData.porMeioPagamento; track pm.meioPagamento) {
+                    <span class="pm-chip">
+                      <strong>💳 {{ pm.meioPagamento }}</strong>
+                      <span class="muted">{{ pm.compras }}x · {{ pm.valorTotal | money }}</span>
+                    </span>
+                  }
+                </div>
+              </div>
+            }
+          </app-chart-card>
+        </div>
+
+        <!-- Lista Agrupada de Compras na Loja (Accordion Expansível) -->
+        <app-chart-card
+          [title]="('Compras agrupadas na loja' | t) + ' (' + sData.comprasAgrupadas.length + ')'"
+          [empty]="sData.comprasAgrupadas.length === 0"
+        >
+          @if (pageStorePurchases().length > 0) {
+            <button
+              card-actions
+              type="button"
+              class="btn btn-secondary btn-sm"
+              (click)="toggleAllPagePurchases()"
+            >
+              {{ (allPagePurchasesExpanded() ? 'Recolher todas' : 'Expandir todas') | t }}
+            </button>
+          }
+
+          <div class="purchase-accordion-list">
+            @for (purchase of pageStorePurchases(); track purchase.id) {
+              @let expanded = isPurchaseExpanded(purchase.id);
+              <div class="purchase-accordion-item" [class.expanded]="expanded">
+                <!-- Cabeçalho Clicável do Accordion -->
+                <button
+                  type="button"
+                  class="purchase-accordion-header"
+                  [attr.aria-expanded]="expanded"
+                  (click)="togglePurchaseAccordion(purchase.id)"
+                >
+                  <div class="purchase-header-left">
+                    <div class="purchase-date-badge">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="4" width="18" height="18" rx="2" />
+                        <line x1="16" y1="2" x2="16" y2="6" />
+                        <line x1="8" y1="2" x2="8" y2="6" />
+                        <line x1="3" y1="10" x2="21" y2="10" />
+                      </svg>
+                      <strong>{{ formatDate(purchase.data) }}</strong>
+                    </div>
+
+                    <div class="purchase-store-info">
+                      <div class="purchase-store-line">
+                        <strong class="purchase-store-name">{{ purchase.loja }}</strong>
+                        @if (purchase.categoriaLoja) {
+                          <span class="tag">{{ purchase.categoriaLoja }}</span>
+                        }
+                        <span class="purchase-items-pill">
+                          {{ '{n} item(ns)' | t: { n: purchase.quantidadeItens } }}
+                        </span>
+                      </div>
+                      <span class="muted">
+                        {{ 'Comprador' | t }}: {{ purchase.comprador }} ·
+                        {{ 'Unidades' | t }}: {{ purchase.quantidadeUnidades | appNumber: 0 : 3 }}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="purchase-header-right">
+                    <div class="purchase-payment-badges">
+                      <span class="pm-badge">💳 {{ purchase.meioPagamento }}</span>
+                      @if (purchase.tipo === 'PARCELADO' && purchase.numeroParcelas > 1) {
+                        <span class="installment-badge">
+                          {{ 'Parcelado {n}x de {valor}' | t: { n: purchase.numeroParcelas, valor: (purchase.valorParcela | money) } }}
+                        </span>
+                        <span
+                          class="installment-status-badge"
+                          [class.all-paid]="purchase.parcelasPagas === purchase.numeroParcelas"
+                        >
+                          {{
+                            purchase.parcelasPagas === purchase.numeroParcelas
+                              ? ('Quitado' | t)
+                              : ('{pagas}/{total} pagas' | t: { pagas: purchase.parcelasPagas, total: purchase.numeroParcelas })
+                          }}
+                        </span>
+                      } @else {
+                        <span class="installment-badge avista">{{ 'À Vista' | t }}</span>
+                      }
+                    </div>
+
+                    <div class="purchase-total-box">
+                      <strong class="purchase-total-value">{{ purchase.valorTotal | money }}</strong>
+                      <span class="accordion-chevron" [class.rotated]="expanded" aria-hidden="true">▾</span>
+                    </div>
+                  </div>
+                </button>
+
+                <!-- Corpo Expandido do Accordion: Itens da Compra + Parcelas -->
+                @if (expanded) {
+                  <div class="purchase-accordion-body">
+                    <!-- Tabela de Itens da Compra -->
+                    <div class="table-wrap">
+                      <table class="facts-table inner-items-table">
+                        <thead>
+                          <tr>
+                            <th>{{ 'Item da Compra' | t }}</th>
+                            <th>{{ 'Categoria' | t }}</th>
+                            <th class="num">{{ 'Quantidade' | t }}</th>
+                            <th class="num">{{ 'Valor Unitário' | t }}</th>
+                            <th class="num">{{ 'Valor Total' | t }}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (it of purchase.itens; track it.id) {
+                            <tr>
+                              <td>
+                                <button type="button" class="inline-link-btn" (click)="openItemAnalysis(it.nome)">
+                                  {{ it.nome }} ↗
+                                </button>
+                              </td>
+                              <td><span class="tag">{{ it.categoria }}</span></td>
+                              <td class="num">{{ it.quantidade | appNumber: 0 : 3 }}</td>
+                              <td class="num">{{ it.valorUnitario | money }}</td>
+                              <td class="num"><strong>{{ it.valorTotal | money }}</strong></td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <!-- Detalhamento das Parcelas (quando houver parcelas registradas) -->
+                    @if (purchase.parcelas.length > 0) {
+                      <div class="installments-breakdown">
+                        <div class="installments-breakdown-header">
+                          <strong>
+                            {{
+                              purchase.numeroParcelas > 1
+                                ? ('Cronograma de Parcelas ({n}x)' | t: { n: purchase.numeroParcelas })
+                                : ('Fatura / Vencimento' | t)
+                            }}
+                          </strong>
+                          <span class="muted">
+                            {{ purchase.meioPagamento }} ·
+                            {{ '{pagas} de {total} paga(s)' | t: { pagas: purchase.parcelasPagas, total: purchase.parcelas.length } }}
+                          </span>
+                        </div>
+                        <div class="installments-grid">
+                          @for (p of purchase.parcelas; track p.numero) {
+                            <div class="installment-chip" [class.paid]="p.pago">
+                              <div class="inst-top">
+                                <strong>{{ p.numero }}/{{ p.totalParcelas }}</strong>
+                                <span class="inst-status">{{ (p.pago ? 'Paga' : 'A pagar') | t }}</span>
+                              </div>
+                              <div class="inst-value">{{ p.valor | money }}</div>
+                              <div class="inst-meta">
+                                {{ 'Fatura' | t }} {{ formatMonthRef(p.mesReferencia) }} ·
+                                {{ 'Venc.' | t }} {{ formatDate(p.dataVencimento) }}
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      </div>
+                    }
+                  </div>
+                }
+              </div>
+            }
+          </div>
+
+          @if (totalStorePages() > 1) {
+            <div class="pager">
+              <button class="btn btn-secondary btn-sm" (click)="goToStorePage(-1)" [disabled]="storePage() <= 1">
+                {{ 'Anterior' | t }}
+              </button>
+              <span class="muted">{{ 'Página {n} de {total}' | t: { n: storePage(), total: totalStorePages() } }}</span>
+              <button
+                class="btn btn-secondary btn-sm"
+                (click)="goToStorePage(1)"
+                [disabled]="storePage() >= totalStorePages()"
+              >
+                {{ 'Próxima' | t }}
+              </button>
+            </div>
+          }
+        </app-chart-card>
+      }
+    } @else if (!loadingStoreCatalog() && storeCatalog().length === 0) {
+      <div class="card empty-state">
+        <p>{{ 'Você ainda não tem lançamentos.' | t }}</p>
+        <a routerLink="/expenses/new" class="btn btn-primary btn-pill">{{ 'Novo Lançamento' | t }}</a>
+      </div>
+    }
   }
 </div>
-

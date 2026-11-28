@@ -234,7 +234,11 @@
         [empty]="topItemsSummary().length === 0"
         [refreshing]="refreshing()"
       >
-        <a card-actions routerLink="/item-analysis" class="card-link">{{ 'Buscar item' | t }} ›</a>
+        <div card-actions class="item-card-actions">
+          <a routerLink="/item-analysis" [queryParams]="{ tab: 'item' }" class="card-link">{{ 'Por Item' | t }} ›</a>
+          <span class="muted">·</span>
+          <a routerLink="/item-analysis" [queryParams]="{ tab: 'store' }" class="card-link">{{ 'Por Loja' | t }} ›</a>
+        </div>
         <p class="muted item-summary-desc">
           {{ 'Itens mais recorrentes neste período. Toque em um item para ver médias, lojas e histórico completo:' | t }}
         </p>

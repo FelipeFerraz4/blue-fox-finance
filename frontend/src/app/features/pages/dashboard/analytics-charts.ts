@@ -5,6 +5,7 @@ import {
   FutureCommitments,
   ItemPeriodBucket,
   ItemStoreSummary,
+  StoreTopItemSummary,
 } from '../../../shared/model/types/analytics.model';
 import { monthLabels, monthNames } from './analytics.store';
 import { t } from '../../../core/i18n/i18n';
@@ -474,6 +475,112 @@ export function itemStoreBarOptions(stores: ItemStoreSummary[]): EChartsCoreOpti
             fontWeight: 600,
             fontSize: 11,
             formatter: () => axisBRL(s.valorTotal),
+          },
+        })),
+        emphasis: { itemStyle: { color: P.emphasis } },
+      },
+    ],
+  };
+}
+
+/** Gráfico de barras horizontais (barra lateral) para evolução de compras em uma loja por Mês/Bimestre/Trimestre/Ano. */
+export function storePeriodBarOptions(buckets: ItemPeriodBucket[]): EChartsCoreOption {
+  return {
+    ...base(),
+    grid: { left: 4, right: 80, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      ...(base()['tooltip'] as object),
+      trigger: 'item',
+      formatter: (p: any) => {
+        const b = buckets[p.dataIndex];
+        if (!b) return '';
+        return (
+          `<div style="font-weight:600;color:${P.ink}">${escapeHtml(b.rotulo)}</div>` +
+          `<div style="margin-top:4px"><strong>${formatBRL(b.valorTotal)}</strong> <span style="color:${P.muted}">(${b.compras}x)</span></div>` +
+          `<div style="color:${P.inkSecondary};margin-top:2px">${t('Itens')}: ${formatNumber(b.quantidadeTotal, 0, 0)} · ${t('Ticket médio')}: ${formatBRL(b.mediaValorUnitario)}</div>`
+        );
+      },
+    },
+    xAxis: { type: 'value', show: false },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: buckets.map((b) => b.rotulo),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: P.inkSecondary, fontSize: 12 },
+    },
+    series: [
+      {
+        type: 'bar',
+        barMaxWidth: 18,
+        data: buckets.map((b) => ({
+          value: b.valorTotal,
+          itemStyle: {
+            color: b.valorTotal > 0 ? P.brand : P.ghost,
+            borderRadius: [0, 4, 4, 0],
+          },
+          label: {
+            show: b.valorTotal > 0,
+            position: 'right',
+            color: P.ink,
+            fontWeight: 600,
+            fontSize: 11,
+            formatter: () => axisBRL(b.valorTotal),
+          },
+        })),
+        emphasis: { itemStyle: { color: P.emphasis } },
+      },
+    ],
+  };
+}
+
+/** Gráfico de barras horizontais dos principais itens comprados na loja. */
+export function storeTopItemsBarOptions(items: StoreTopItemSummary[]): EChartsCoreOption {
+  return {
+    ...base(),
+    grid: { left: 4, right: 80, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      ...(base()['tooltip'] as object),
+      trigger: 'item',
+      formatter: (p: any) => {
+        const it = items[p.dataIndex];
+        if (!it) return '';
+        return (
+          `<div style="font-weight:600;color:${P.ink}">${escapeHtml(it.nome)}</div>` +
+          `<div style="margin-top:4px"><strong>${formatBRL(it.valorTotal)}</strong> <span style="color:${P.muted}">(${it.compras}x)</span></div>` +
+          `<div style="color:${P.inkSecondary};margin-top:2px">${t('Qtd')}: ${formatNumber(it.quantidadeTotal, 0, 3)} · ${t('Média unitária')}: <strong>${formatBRL(it.mediaValorUnitario)}</strong></div>`
+        );
+      },
+    },
+    xAxis: { type: 'value', show: false },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: items.map((it) => it.nome),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: P.inkSecondary,
+        fontSize: 12,
+        width: 140,
+        overflow: 'truncate',
+      },
+    },
+    series: [
+      {
+        type: 'bar',
+        barMaxWidth: 18,
+        data: items.map((it) => ({
+          value: it.valorTotal,
+          itemStyle: { color: P.brand, borderRadius: [0, 4, 4, 0] },
+          label: {
+            show: it.valorTotal > 0,
+            position: 'right',
+            color: P.ink,
+            fontWeight: 600,
+            fontSize: 11,
+            formatter: () => axisBRL(it.valorTotal),
           },
         })),
         emphasis: { itemStyle: { color: P.emphasis } },
