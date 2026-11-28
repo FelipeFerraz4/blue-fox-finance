@@ -200,7 +200,185 @@ export class SummaryFlow {
     return [
       {
         text: lines.join('\n'),
-        buttons: [[{ label: t('🔍 Buscar outro item'), data: 's::ask' }]],
+        buttons: [
+          [
+            { label: t('🔍 Buscar outro item'), data: 's::ask' },
+            { label: t('🏪 Buscar loja'), data: 'l::ask' },
+          ],
+        ],
+      },
+    ];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Busca e Análise por Loja (/loja ou /buscarloja)
+  // ---------------------------------------------------------------------------
+
+  async startStoreSearch(u: BotUser, args: string): Promise<BotReply[]> {
+    const query = args.trim();
+    if (query) {
+      return this.searchStore(u, query);
+    }
+
+    const catalog = await this.analytics.getStoreCatalog(u.userId);
+    if (!catalog.length) {
+      return [{ text: t('Você ainda não tem lançamentos.') }];
+    }
+
+    const top5 = catalog.slice(0, 5);
+    const nonce = F.nonce();
+    await this.link.setState(u.canal, u.externalUserId, {
+      flow: 'buscar-loja',
+      nonce,
+      suggestions: top5.map((st) => st.loja),
+    });
+
+    const buttons: BotButton[][] = [
+      ...top5.map((st, idx) => [
+        {
+          label: F.label(`🏪 ${st.loja} (${st.compras}x · ${F.brl(st.gastoTotal)})`, 40),
+          data: `l:${nonce}:sug:${idx}`,
+        },
+      ]),
+      [{ label: t('❌ Cancelar'), data: `l:${nonce}:cancel` }],
+    ];
+
+    return [
+      {
+        text: `${t('🏪 <b>Busca e análise de loja</b>')}\n${t('Digite o nome da loja para ver o resumo, compras agrupadas, itens e parcelas ou toque numa das mais frequentes:')}`,
+        buttons,
+      },
+    ];
+  }
+
+  async onStoreSearchText(
+    u: BotUser,
+    state: Extract<ConversationState, { flow: 'buscar-loja' }>,
+    text: string,
+  ): Promise<BotReply[]> {
+    const query = text.trim();
+    if (!query) {
+      return this.startStoreSearch(u, '');
+    }
+    await this.link.clearState(u.canal, u.externalUserId);
+    return this.searchStore(u, query);
+  }
+
+  async onStoreSearchCallback(
+    u: BotUser,
+    state: ConversationState | null,
+    nonce: string,
+    action: string,
+    arg?: string,
+  ): Promise<BotReply[]> {
+    if (action === 'ask') {
+      return this.startStoreSearch(u, '');
+    }
+    if (!state || state.flow !== 'buscar-loja' || state.nonce !== nonce) {
+      return [{ text: t('Esse botão expirou. Use /loja para pesquisar novamente.') }];
+    }
+    if (action === 'cancel') {
+      await this.link.clearState(u.canal, u.externalUserId);
+      return [{ text: t('Ok, cancelado.') }];
+    }
+    if (action === 'sug') {
+      const idx = Number(arg);
+      const chosen = state.suggestions?.[idx];
+      if (!chosen) return [{ text: t('Opção inválida.') }];
+      await this.link.clearState(u.canal, u.externalUserId);
+      return this.searchStore(u, chosen);
+    }
+    return [{ text: t('Opção inválida.') }];
+  }
+
+  async searchStore(u: BotUser, query: string): Promise<BotReply[]> {
+    const result = await this.analytics.analyzeStore(u.userId, query);
+
+    if (!result.encontrado) {
+      if (!result.sugestoes.length) {
+        return [{ text: t('Você ainda não tem lançamentos.') }];
+      }
+
+      const nonce = F.nonce();
+      await this.link.setState(u.canal, u.externalUserId, {
+        flow: 'buscar-loja',
+        nonce,
+        suggestions: result.sugestoes.map((s) => s.loja),
+      });
+
+      const buttons: BotButton[][] = [
+        ...result.sugestoes.map((s, idx) => [
+          {
+            label: F.label(`🏪 ${s.loja} (${s.compras}x · ${F.brl(s.gastoTotal)})`, 40),
+            data: `l:${nonce}:sug:${idx}`,
+          },
+        ]),
+        [{ label: t('❌ Cancelar'), data: `l:${nonce}:cancel` }],
+      ];
+
+      return [
+        {
+          text: [
+            t('🔎 Não encontrei compras para a loja <b>{termo}</b>.', { termo: F.esc(result.termo) }),
+            '',
+            t('<i>Lojas mais semelhantes encontradas no seu histórico (toque em uma ou digite outro nome):</i>'),
+          ].join('\n'),
+          buttons,
+        },
+      ];
+    }
+
+    const r = result.resumo;
+    const lines: string[] = [
+      `🏪 <b>${F.esc(result.termo)}</b>`,
+      '',
+      `🛍️ ${t('Compras em {ano}: <b>{anoQtd}x</b> ({total}x no total)', { ano: result.anoReferencia, anoQtd: r.vezesCompradoAno, total: r.vezesCompradoTotal })}`,
+      `📅 ${t('Média por mês ({ano}): <b>{media}/mês</b>', { ano: result.anoReferencia, media: F.quantity(r.mediaComprasPorMes) })}`,
+      `📦 ${t('Média de itens por compra: <b>{qtd}</b> ({total} itens)', { qtd: F.quantity(r.mediaItensPorCompra), total: r.totalItensLancados })}`,
+      `🏷️ ${t('Ticket médio por compra: <b>{media}</b> (mín. {min} · máx. {max})', { media: F.brl(r.ticketMedioPorCompra), min: F.brl(r.menorCompra), max: F.brl(r.maiorCompra) })}`,
+      `💰 ${t('Total gasto na loja: <b>{total}</b> ({ano}: {valorAno})', { total: F.brl(r.gastoTotal), ano: result.anoReferencia, valorAno: F.brl(r.gastoAno) })}`,
+    ];
+
+    if (result.porMeioPagamento.length > 0) {
+      lines.push('', `💳 <b>${t('Por meio de pagamento')}</b>`);
+      for (const pm of result.porMeioPagamento.slice(0, 4)) {
+        lines.push(`• <b>${F.esc(pm.meioPagamento)}</b>: ${pm.compras}x · ${F.brl(pm.valorTotal)}`);
+      }
+    }
+
+    const maxPurchases = 8;
+    lines.push('', `🧾 <b>${t('Compras agrupadas')} (${result.comprasAgrupadas.length})</b>`);
+    for (const [idx, c] of result.comprasAgrupadas.slice(0, maxPurchases).entries()) {
+      const paymentInfo =
+        c.tipo === TipoLancamento.PARCELADO && c.numeroParcelas > 1
+          ? `${F.esc(c.meioPagamento)} · ${c.numeroParcelas}x ${F.brl(c.valorParcela)} (${c.parcelasPagas}/${c.numeroParcelas} ${t('paga(s)')})`
+          : `${F.esc(c.meioPagamento)} · ${t('À Vista')}`;
+
+      lines.push(
+        `${idx + 1}. <b>${F.date(c.data)}</b> · ${F.esc(c.loja)} · ${c.quantidadeItens} ${t('item(ns)')} · <b>${F.brl(c.valorTotal)}</b>\n    💳 ${paymentInfo}`,
+      );
+      for (const it of c.itens.slice(0, 4)) {
+        lines.push(
+          `    ◦ ${F.esc(it.nome)}: ${F.quantity(it.quantidade)} × ${F.brl(it.valorUnitario)} = ${F.brl(it.valorTotal)}`,
+        );
+      }
+      if (c.itens.length > 4) {
+        lines.push(`    ◦ <i>${t('e mais {n} item(ns)...', { n: c.itens.length - 4 })}</i>`);
+      }
+    }
+    if (result.comprasAgrupadas.length > maxPurchases) {
+      lines.push(`<i>${t('e mais {n} compra(s)...', { n: result.comprasAgrupadas.length - maxPurchases })}</i>`);
+    }
+
+    return [
+      {
+        text: lines.join('\n'),
+        buttons: [
+          [
+            { label: t('🏪 Buscar outra loja'), data: 'l::ask' },
+            { label: t('🔍 Buscar item'), data: 's::ask' },
+          ],
+        ],
       },
     ];
   }

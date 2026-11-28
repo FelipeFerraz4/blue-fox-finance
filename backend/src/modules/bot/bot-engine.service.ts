@@ -30,6 +30,7 @@ export const BOT_COMMANDS = [
   // O Telegram só aceita a-z, 0-9 e _ em comandos: "/lançamento" digitado também é aceito
   { command: 'lancamento', description: 'Novo lançamento' },
   { command: 'buscar', description: 'Buscar e analisar item' },
+  { command: 'loja', description: 'Buscar e analisar loja' },
   { command: 'cadastrar', description: 'Cadastrar loja, comprador, meio, categoria ou conta' },
   { command: 'resumo', description: 'Gastos do mês e futuros' },
   { command: 'contas', description: 'Contas a pagar' },
@@ -162,6 +163,11 @@ export class BotEngineService {
         case 'análise':
         case 'item':
           return this.summaryFlow.startItemSearch(u, args);
+        case 'loja':
+        case 'lojas':
+        case 'buscarloja':
+        case 'analiseloja':
+          return this.summaryFlow.startStoreSearch(u, args);
         case 'contas':
           return this.billsFlow.list(u);
         case 'ultimos':
@@ -190,6 +196,7 @@ export class BotEngineService {
     if (state?.flow === 'gasto') return this.expense.onText(u, state, text);
     if (state?.flow === 'conta-valor' || state?.flow === 'conta-previsto') return this.billsFlow.onText(u, state, text);
     if (state?.flow === 'buscar-item') return this.summaryFlow.onItemSearchText(u, state, text);
+    if (state?.flow === 'buscar-loja') return this.summaryFlow.onStoreSearchText(u, state, text);
     if (state?.flow === 'cadastro') return this.register.onText(u, state, text);
     if (F.parseAmount(text.split(/\s+/)[0] ?? '')) return this.expense.start(u, text);
     return [this.menu()];
@@ -210,6 +217,10 @@ export class BotEngineService {
         const state = await this.link.getState(u.canal, u.externalUserId);
         return this.summaryFlow.onItemSearchCallback(u, state, nonce, action, arg);
       }
+      case 'l': {
+        const state = await this.link.getState(u.canal, u.externalUserId);
+        return this.summaryFlow.onStoreSearchCallback(u, state, nonce, action, arg);
+      }
       case 'f': {
         const state = await this.link.getState(u.canal, u.externalUserId);
         return this.register.onCallback(u, state, nonce, action, arg);
@@ -226,6 +237,8 @@ export class BotEngineService {
             return this.expense.start(u, '');
           case 'buscar':
             return this.summaryFlow.startItemSearch(u, '');
+          case 'loja':
+            return this.summaryFlow.startStoreSearch(u, '');
           case 'resumo':
             return this.summaryFlow.summary(u);
           case 'contas':
@@ -266,6 +279,7 @@ export class BotEngineService {
         '',
         t('<b>Consultar</b>'),
         t('/buscar · buscar item, médias e histórico (ex.: /buscar banana prata)'),
+        t('/loja · buscar loja, compras agrupadas e parcelas (ex.: /loja atacadao)'),
         t('/resumo · gastos do mês e dos próximos meses'),
         t('/contas · contas a pagar e confirmação de pagamento'),
         t('/ultimos · últimos lançamentos'),
@@ -293,9 +307,10 @@ export class BotEngineService {
 
   private menuButtons(): BotReply['buttons'] {
     return [
+      [{ label: t('➕ Novo lançamento'), data: 'm::lancamento' }],
       [
-        { label: t('➕ Novo lançamento'), data: 'm::lancamento' },
         { label: t('🔍 Buscar item'), data: 'm::buscar' },
+        { label: t('🏪 Buscar loja'), data: 'm::loja' },
       ],
       [
         { label: t('📊 Resumo'), data: 'm::resumo' },
