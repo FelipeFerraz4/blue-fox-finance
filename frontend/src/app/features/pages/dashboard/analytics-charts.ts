@@ -3,10 +3,12 @@ import {
   BillsMonthSummary,
   DimensionSlice,
   FutureCommitments,
+  ItemPeriodBucket,
+  ItemStoreSummary,
 } from '../../../shared/model/types/analytics.model';
 import { monthLabels, monthNames } from './analytics.store';
 import { t } from '../../../core/i18n/i18n';
-import { currencySymbol, formatMoney, formatMoneyCompact } from '../../../core/i18n/format';
+import { currencySymbol, formatMoney, formatMoneyCompact, formatNumber } from '../../../core/i18n/format';
 
 // Paleta: uma série = azul da marca; selecionado cheio, demais esmaecidos.
 // Uma versão por tema; setChartTheme() é chamado pelo dashboard quando o tema muda.
@@ -368,6 +370,113 @@ export function billsOptions(contas: BillsMonthSummary[], selected: number | und
             borderRadius: [4, 4, 0, 0],
           },
         })),
+      },
+    ],
+  };
+}
+
+/** Gráfico de barras horizontais (barra lateral) para evolução de gastos de um item por Mês/Bimestre/Trimestre/Ano. */
+export function itemPeriodBarOptions(buckets: ItemPeriodBucket[]): EChartsCoreOption {
+  return {
+    ...base(),
+    grid: { left: 4, right: 80, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      ...(base()['tooltip'] as object),
+      trigger: 'item',
+      formatter: (p: any) => {
+        const b = buckets[p.dataIndex];
+        if (!b) return '';
+        return (
+          `<div style="font-weight:600;color:${P.ink}">${escapeHtml(b.rotulo)}</div>` +
+          `<div style="margin-top:4px"><strong>${formatBRL(b.valorTotal)}</strong> <span style="color:${P.muted}">(${b.compras}x)</span></div>` +
+          `<div style="color:${P.inkSecondary};margin-top:2px">${t('Qtd')}: ${formatNumber(b.quantidadeTotal, 0, 3)} · ${t('Valor Unit.')}: ${formatBRL(b.mediaValorUnitario)}</div>`
+        );
+      },
+    },
+    xAxis: { type: 'value', show: false },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: buckets.map((b) => b.rotulo),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: P.inkSecondary, fontSize: 12 },
+    },
+    series: [
+      {
+        type: 'bar',
+        barMaxWidth: 18,
+        data: buckets.map((b) => ({
+          value: b.valorTotal,
+          itemStyle: {
+            color: b.valorTotal > 0 ? P.brand : P.ghost,
+            borderRadius: [0, 4, 4, 0],
+          },
+          label: {
+            show: b.valorTotal > 0,
+            position: 'right',
+            color: P.ink,
+            fontWeight: 600,
+            fontSize: 11,
+            formatter: () => axisBRL(b.valorTotal),
+          },
+        })),
+        emphasis: { itemStyle: { color: P.emphasis } },
+      },
+    ],
+  };
+}
+
+/** Gráfico de barras horizontais (barra lateral) de compras do item por loja, com preço unitário médio no tooltip. */
+export function itemStoreBarOptions(stores: ItemStoreSummary[]): EChartsCoreOption {
+  return {
+    ...base(),
+    grid: { left: 4, right: 80, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      ...(base()['tooltip'] as object),
+      trigger: 'item',
+      formatter: (p: any) => {
+        const s = stores[p.dataIndex];
+        if (!s) return '';
+        return (
+          `<div style="font-weight:600;color:${P.ink}">${escapeHtml(s.loja)}</div>` +
+          `<div style="margin-top:4px"><strong>${formatBRL(s.valorTotal)}</strong> <span style="color:${P.muted}">(${s.compras}x)</span></div>` +
+          `<div style="color:${P.inkSecondary};margin-top:2px">${t('Média unitária')}: <strong>${formatBRL(s.mediaValorUnitario)}</strong></div>` +
+          `<div style="color:${P.muted};font-size:11px">${t('Mín')}: ${formatBRL(s.menorValorUnitario)} · ${t('Máx')}: ${formatBRL(s.maiorValorUnitario)}</div>`
+        );
+      },
+    },
+    xAxis: { type: 'value', show: false },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: stores.map((s) => s.loja),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: P.inkSecondary,
+        fontSize: 12,
+        width: 140,
+        overflow: 'truncate',
+      },
+    },
+    series: [
+      {
+        type: 'bar',
+        barMaxWidth: 18,
+        data: stores.map((s) => ({
+          value: s.valorTotal,
+          itemStyle: { color: P.brand, borderRadius: [0, 4, 4, 0] },
+          label: {
+            show: s.valorTotal > 0,
+            position: 'right',
+            color: P.ink,
+            fontWeight: 600,
+            fontSize: 11,
+            formatter: () => axisBRL(s.valorTotal),
+          },
+        })),
+        emphasis: { itemStyle: { color: P.emphasis } },
       },
     ],
   };

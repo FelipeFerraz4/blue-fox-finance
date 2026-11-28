@@ -1,7 +1,12 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { AnalyticsBasis, AnalyticsOverview } from '../../../shared/model/types/analytics.model';
+import {
+  AnalyticsBasis,
+  AnalyticsOverview,
+  ItemAnalysisResult,
+  ItemCatalogEntry,
+} from '../../../shared/model/types/analytics.model';
 import { environment } from '../../../../environments/environment';
 
 @Injectable({
@@ -15,5 +20,17 @@ export class AnalyticsService {
   getOverview(year: number, basis: AnalyticsBasis): Observable<AnalyticsOverview> {
     const params = new HttpParams().set('year', year).set('basis', basis);
     return this.http.get<AnalyticsOverview>(this.baseUrl, { params });
+  }
+
+  getItemCatalog(): Observable<ItemCatalogEntry[]> {
+    return this.http.get<ItemCatalogEntry[]>(`${this.baseUrl}/items`);
+  }
+
+  analyzeItem(q: string, year?: number | null): Observable<ItemAnalysisResult> {
+    let params = new HttpParams().set('q', q);
+    if (year) {
+      params = params.set('year', year);
+    }
+    return this.http.get<ItemAnalysisResult>(`${this.baseUrl}/item-search`, { params });
   }
 }

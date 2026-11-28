@@ -77,3 +77,78 @@ export interface DimensionSlice {
   total: number;
   count: number;
 }
+
+export type ItemPeriodGranularity = 'MENSAL' | 'BIMESTRAL' | 'TRIMESTRAL' | 'ANUAL';
+
+export interface ItemCatalogEntry {
+  nome: string;
+  categoria: string;
+  compras: number;
+  quantidadeTotal: number;
+  gastoTotal: number;
+  mediaValorUnitario: number;
+  ultimoValorUnitario: number;
+  ultimaCompra: string;
+}
+
+export interface ItemPeriodBucket {
+  chave: string;
+  rotulo: string;
+  compras: number;
+  quantidadeTotal: number;
+  valorTotal: number;
+  mediaValorUnitario: number;
+}
+
+export interface ItemStoreSummary {
+  loja: string;
+  compras: number;
+  quantidadeTotal: number;
+  valorTotal: number;
+  mediaValorUnitario: number;
+  menorValorUnitario: number;
+  maiorValorUnitario: number;
+}
+
+export interface ItemOccurrenceRow {
+  id: string;
+  data: string;
+  nome: string;
+  categoria: string;
+  loja: string;
+  comprador: string;
+  meioPagamento: string;
+  quantidade: number;
+  valorUnitario: number;
+  valorTotal: number;
+}
+
+export interface ItemAnalysisResult {
+  termo: string;
+  anoReferencia: number;
+  anosDisponiveis: number[];
+  encontrado: boolean;
+  resumo: {
+    vezesCompradoAno: number;
+    vezesCompradoTotal: number;
+    mediaComprasPorMes: number;
+    mediaQuantidadePorCompra: number;
+    quantidadeTotal: number;
+    mediaValorUnitario: number;
+    menorValorUnitario: number;
+    maiorValorUnitario: number;
+    mediaValorTotal: number;
+    gastoTotal: number;
+    gastoAno: number;
+  };
+  agrupamentoSugerido: ItemPeriodGranularity;
+  seriesTemporais: {
+    mensal: ItemPeriodBucket[];
+    bimestral: ItemPeriodBucket[];
+    trimestral: ItemPeriodBucket[];
+    anual: ItemPeriodBucket[];
+  };
+  porLoja: ItemStoreSummary[];
+  lancamentos: ItemOccurrenceRow[];
+  sugestoes: ItemCatalogEntry[];
+}
