@@ -32,4 +32,17 @@ export class AnalyticsController {
   ) {
     return this.analyticsService.analyzeItem(userId, query.q ?? '', query.year);
   }
+
+  @Get('stores')
+  getStoreCatalog(@CurrentUser('sub') userId: string) {
+    return this.analyticsService.getStoreCatalog(userId);
+  }
+
+  @Get('store-search')
+  analyzeStore(
+    @CurrentUser('sub') userId: string,
+    @Query() query: ItemSearchQueryDto,
+  ) {
+    return this.analyticsService.analyzeStore(userId, query.q ?? '', query.year);
+  }
 }

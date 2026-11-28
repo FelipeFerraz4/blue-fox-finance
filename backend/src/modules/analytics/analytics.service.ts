@@ -99,6 +99,101 @@ export interface ItemAnalysisResult {
   sugestoes: ItemCatalogEntry[];
 }
 
+export interface StoreCatalogEntry {
+  loja: string;
+  categoriaLoja: string | null;
+  compras: number;
+  totalItens: number;
+  gastoTotal: number;
+  ticketMedio: number;
+  ultimaCompra: Date;
+}
+
+export interface StorePurchaseInstallment {
+  numero: number;
+  totalParcelas: number;
+  valor: number;
+  dataVencimento: Date;
+  mesReferencia: string;
+  pago: boolean;
+}
+
+export interface StorePurchaseItem {
+  id: string;
+  nome: string;
+  categoria: string;
+  quantidade: number;
+  valorUnitario: number;
+  valorTotal: number;
+}
+
+export interface StorePurchaseGroup {
+  id: string;
+  data: Date;
+  loja: string;
+  categoriaLoja: string | null;
+  comprador: string;
+  meioPagamento: string;
+  modalidade: ModalidadePagamento;
+  tipo: TipoLancamento;
+  numeroParcelas: number;
+  valorParcela: number;
+  parcelasPagas: number;
+  quantidadeItens: number;
+  quantidadeUnidades: number;
+  valorTotal: number;
+  itens: StorePurchaseItem[];
+  parcelas: StorePurchaseInstallment[];
+}
+
+export interface StoreTopItemSummary {
+  nome: string;
+  categoria: string;
+  compras: number;
+  quantidadeTotal: number;
+  valorTotal: number;
+  mediaValorUnitario: number;
+}
+
+export interface StorePaymentMethodSummary {
+  meioPagamento: string;
+  modalidade: ModalidadePagamento;
+  compras: number;
+  valorTotal: number;
+}
+
+export interface StoreAnalysisResult {
+  termo: string;
+  anoReferencia: number;
+  anosDisponiveis: number[];
+  encontrado: boolean;
+  resumo: {
+    vezesCompradoAno: number;
+    vezesCompradoTotal: number;
+    mediaComprasPorMes: number;
+    mediaItensPorCompra: number;
+    mediaUnidadesPorCompra: number;
+    totalItensLancados: number;
+    quantidadeTotalUnidades: number;
+    ticketMedioPorCompra: number;
+    menorCompra: number;
+    maiorCompra: number;
+    gastoTotal: number;
+    gastoAno: number;
+  };
+  agrupamentoSugerido: ItemPeriodGranularity;
+  seriesTemporais: {
+    mensal: ItemPeriodBucket[];
+    bimestral: ItemPeriodBucket[];
+    trimestral: ItemPeriodBucket[];
+    anual: ItemPeriodBucket[];
+  };
+  principaisItens: StoreTopItemSummary[];
+  porMeioPagamento: StorePaymentMethodSummary[];
+  comprasAgrupadas: StorePurchaseGroup[];
+  sugestoes: StoreCatalogEntry[];
+}
+
 const LANCAMENTO_SELECT = {
   id: true,
   nome: true,
@@ -554,6 +649,506 @@ export class AnalyticsService {
       },
       porLoja,
       lancamentos,
+      sugestoes,
+    };
+  }
+
+  /**
+   * Catálogo de lojas distintas com compras registradas pelo usuário, ordenadas
+   * pela quantidade de compras agrupadas (visitas/pedidos na loja).
+   */
+  async getStoreCatalog(userId: string): Promise<StoreCatalogEntry[]> {
+    const rows = await this.prisma.lancamento.findMany({
+      where: { userId },
+      select: {
+        loja: true,
+        comprador: true,
+        data: true,
+        meioPagamentoId: true,
+        tipo: true,
+        numeroParcelas: true,
+        valorTotal: true,
+        lojaRel: { select: { categoria: true } },
+      },
+      orderBy: { data: 'desc' },
+    });
+
+    const groups = new Map<
+      string,
+      {
+        loja: string;
+        categoriaLoja: string | null;
+        purchaseKeys: Set<string>;
+        totalItens: number;
+        gastoTotal: number;
+        ultimaCompra: Date;
+      }
+    >();
+
+    for (const r of rows) {
+      const storeKey = normalizeSearchText(r.loja);
+      if (!storeKey) continue;
+      const dateStr = r.data.toISOString().slice(0, 10);
+      const purchaseKey = `${dateStr}|${r.meioPagamentoId}|${r.tipo}|${r.numeroParcelas}|${normalizeSearchText(r.comprador)}`;
+      const total = Number(r.valorTotal);
+      const cat = r.lojaRel?.categoria ?? null;
+
+      const existing = groups.get(storeKey);
+      if (!existing) {
+        groups.set(storeKey, {
+          loja: r.loja.trim(),
+          categoriaLoja: cat,
+          purchaseKeys: new Set([purchaseKey]),
+          totalItens: 1,
+          gastoTotal: total,
+          ultimaCompra: r.data,
+        });
+      } else {
+        existing.purchaseKeys.add(purchaseKey);
+        existing.totalItens += 1;
+        existing.gastoTotal += total;
+        if (!existing.categoriaLoja && cat) existing.categoriaLoja = cat;
+      }
+    }
+
+    return [...groups.values()]
+      .map((g) => {
+        const compras = g.purchaseKeys.size || 1;
+        return {
+          loja: g.loja,
+          categoriaLoja: g.categoriaLoja,
+          compras,
+          totalItens: g.totalItens,
+          gastoTotal: round2(g.gastoTotal),
+          ticketMedio: round2(g.gastoTotal / compras),
+          ultimaCompra: g.ultimaCompra,
+        };
+      })
+      .sort((a, b) => b.compras - a.compras || b.gastoTotal - a.gastoTotal);
+  }
+
+  /**
+   * Busca e analisa o histórico de compras de uma loja, agrupando os itens de cada compra
+   * (data + loja + meio de pagamento + parcelamento) com detalhes de parcelas e itens.
+   * Quando não encontra, retorna as 5 lojas mais semelhantes em `sugestoes`.
+   */
+  async analyzeStore(userId: string, rawQuery: string, requestedYear?: number): Promise<StoreAnalysisResult> {
+    const currentMonth = BillScheduleHelper.currentMonth();
+    const currentYear = Number(currentMonth.slice(0, 4));
+    const currentMonthNum = Number(currentMonth.slice(5, 7));
+
+    const [allRows, catalog] = await Promise.all([
+      this.prisma.lancamento.findMany({
+        where: { userId },
+        select: {
+          id: true,
+          nome: true,
+          categoria: true,
+          loja: true,
+          comprador: true,
+          data: true,
+          quantidade: true,
+          valorUnitario: true,
+          valorTotal: true,
+          meioPagamentoId: true,
+          tipo: true,
+          numeroParcelas: true,
+          lojaRel: { select: { categoria: true } },
+          meioPagamento: { select: { nome: true, modalidade: true } },
+          parcelas: {
+            select: {
+              numero: true,
+              totalParcelas: true,
+              valor: true,
+              dataVencimento: true,
+              mesReferencia: true,
+              pago: true,
+            },
+            orderBy: { numero: 'asc' },
+          },
+        },
+        orderBy: [{ data: 'desc' }, { createdAt: 'desc' }],
+      }),
+      this.getStoreCatalog(userId),
+    ]);
+
+    const termo = rawQuery.trim();
+    const qNorm = normalizeSearchText(termo);
+    const qTokens = qNorm.split(' ').filter(Boolean);
+
+    let matchedRows = qNorm
+      ? allRows.filter((r) => {
+          const storeNorm = normalizeSearchText(r.loja);
+          if (storeNorm.includes(qNorm)) return true;
+          return qTokens.length > 0 && qTokens.every((tok) => storeNorm.includes(tok));
+        })
+      : [];
+
+    if (matchedRows.length === 0 && qTokens.length > 1) {
+      const mainTokens = qTokens.filter((tok) => tok.length >= 3);
+      if (mainTokens.length > 0) {
+        matchedRows = allRows.filter((r) => {
+          const storeNorm = normalizeSearchText(r.loja);
+          const storeTokens = storeNorm.split(' ');
+          return mainTokens.some((tok) => storeTokens.includes(tok));
+        });
+      }
+    }
+
+    const availableYearsSet = new Set<number>();
+    for (const r of matchedRows) {
+      availableYearsSet.add(r.data.getUTCFullYear());
+    }
+    const anosDisponiveis = [...availableYearsSet].sort((a, b) => b - a);
+    const anoReferencia =
+      requestedYear ??
+      (anosDisponiveis.includes(currentYear) ? currentYear : (anosDisponiveis[0] ?? currentYear));
+
+    const sugestoes = qNorm
+      ? catalog
+          .map((st) => ({ st, score: stringSimilarity(qNorm, normalizeSearchText(st.loja)) }))
+          .sort((a, b) => b.score - a.score || b.st.compras - a.st.compras)
+          .slice(0, 5)
+          .map((s) => s.st)
+      : catalog.slice(0, 5);
+
+    if (matchedRows.length === 0) {
+      return {
+        termo,
+        anoReferencia,
+        anosDisponiveis: [currentYear],
+        encontrado: false,
+        resumo: {
+          vezesCompradoAno: 0,
+          vezesCompradoTotal: 0,
+          mediaComprasPorMes: 0,
+          mediaItensPorCompra: 0,
+          mediaUnidadesPorCompra: 0,
+          totalItensLancados: 0,
+          quantidadeTotalUnidades: 0,
+          ticketMedioPorCompra: 0,
+          menorCompra: 0,
+          maiorCompra: 0,
+          gastoTotal: 0,
+          gastoAno: 0,
+        },
+        agrupamentoSugerido: 'MENSAL',
+        seriesTemporais: { mensal: [], bimestral: [], trimestral: [], anual: [] },
+        principaisItens: [],
+        porMeioPagamento: [],
+        comprasAgrupadas: [],
+        sugestoes,
+      };
+    }
+
+    // Agrupa os lançamentos em compras (data + loja + meio de pagamento + tipo + parcelas + comprador)
+    const buildPurchaseGroups = (rows: typeof matchedRows): StorePurchaseGroup[] => {
+      const map = new Map<
+        string,
+        {
+          id: string;
+          data: Date;
+          loja: string;
+          categoriaLoja: string | null;
+          comprador: string;
+          meioPagamento: string;
+          modalidade: ModalidadePagamento;
+          tipo: TipoLancamento;
+          numeroParcelas: number;
+          quantidadeUnidades: number;
+          valorTotal: number;
+          itens: StorePurchaseItem[];
+          parcelasMap: Map<number, StorePurchaseInstallment>;
+        }
+      >();
+
+      for (const r of rows) {
+        const dateStr = r.data.toISOString().slice(0, 10);
+        const key = `${dateStr}___${normalizeSearchText(r.loja)}___${r.meioPagamentoId}___${r.tipo}___${r.numeroParcelas}___${normalizeSearchText(r.comprador)}`;
+        let group = map.get(key);
+        if (!group) {
+          group = {
+            id: key,
+            data: r.data,
+            loja: r.loja,
+            categoriaLoja: r.lojaRel?.categoria ?? null,
+            comprador: r.comprador,
+            meioPagamento: r.meioPagamento.nome,
+            modalidade: r.meioPagamento.modalidade,
+            tipo: r.tipo,
+            numeroParcelas: r.numeroParcelas,
+            quantidadeUnidades: 0,
+            valorTotal: 0,
+            itens: [],
+            parcelasMap: new Map(),
+          };
+          map.set(key, group);
+        }
+
+        const qty = Number(r.quantidade);
+        const unit = Number(r.valorUnitario);
+        const total = Number(r.valorTotal);
+
+        group.quantidadeUnidades += qty;
+        group.valorTotal += total;
+        group.itens.push({
+          id: r.id,
+          nome: r.nome,
+          categoria: r.categoria,
+          quantidade: qty,
+          valorUnitario: unit,
+          valorTotal: total,
+        });
+
+        for (const p of r.parcelas) {
+          const existingParcela = group.parcelasMap.get(p.numero);
+          if (!existingParcela) {
+            group.parcelasMap.set(p.numero, {
+              numero: p.numero,
+              totalParcelas: p.totalParcelas,
+              valor: Number(p.valor),
+              dataVencimento: p.dataVencimento,
+              mesReferencia: p.mesReferencia,
+              pago: p.pago,
+            });
+          } else {
+            existingParcela.valor = round2(existingParcela.valor + Number(p.valor));
+            existingParcela.pago = existingParcela.pago && p.pago;
+          }
+        }
+      }
+
+      return [...map.values()].map((g) => {
+        const parcelas = [...g.parcelasMap.values()]
+          .map((p) => ({ ...p, valor: round2(p.valor) }))
+          .sort((a, b) => a.numero - b.numero);
+        const valorTotal = round2(g.valorTotal);
+        const numeroParcelas = Math.max(1, g.numeroParcelas);
+        const valorParcela = parcelas[0]?.valor ?? round2(valorTotal / numeroParcelas);
+        const parcelasPagas = parcelas.filter((p) => p.pago).length;
+
+        return {
+          id: g.id,
+          data: g.data,
+          loja: g.loja,
+          categoriaLoja: g.categoriaLoja,
+          comprador: g.comprador,
+          meioPagamento: g.meioPagamento,
+          modalidade: g.modalidade,
+          tipo: g.tipo,
+          numeroParcelas,
+          valorParcela,
+          parcelasPagas,
+          quantidadeItens: g.itens.length,
+          quantidadeUnidades: round3(g.quantidadeUnidades),
+          valorTotal,
+          itens: g.itens,
+          parcelas,
+        };
+      });
+    };
+
+    const allPurchases = buildPurchaseGroups(matchedRows);
+    const purchasesOfYear = allPurchases.filter((p) => p.data.getUTCFullYear() === anoReferencia);
+    const activePurchases = requestedYear ? purchasesOfYear : allPurchases;
+    const rowsOfYear = matchedRows.filter((r) => r.data.getUTCFullYear() === anoReferencia);
+    const activeRows = requestedYear ? rowsOfYear : matchedRows;
+
+    const vezesCompradoAno = purchasesOfYear.length;
+    const vezesCompradoTotal = allPurchases.length;
+    const gastoAno = round2(purchasesOfYear.reduce((acc, p) => acc + p.valorTotal, 0));
+
+    const monthsInRefYear = anoReferencia === currentYear ? Math.max(1, currentMonthNum) : 12;
+    const mediaComprasPorMes = round2(vezesCompradoAno / monthsInRefYear);
+
+    const purchaseBase = activePurchases.length || 1;
+    const totalItensLancados = activeRows.length;
+    const quantidadeTotalUnidades = round3(activePurchases.reduce((acc, p) => acc + p.quantidadeUnidades, 0));
+    const gastoTotal = round2(activePurchases.reduce((acc, p) => acc + p.valorTotal, 0));
+    const purchaseTotals = activePurchases.map((p) => p.valorTotal);
+
+    const mediaItensPorCompra = round2(totalItensLancados / purchaseBase);
+    const mediaUnidadesPorCompra = round3(quantidadeTotalUnidades / purchaseBase);
+    const ticketMedioPorCompra = round2(gastoTotal / purchaseBase);
+    const menorCompra = purchaseTotals.length ? round2(Math.min(...purchaseTotals)) : 0;
+    const maiorCompra = purchaseTotals.length ? round2(Math.max(...purchaseTotals)) : 0;
+
+    // Séries temporais por compra agrupada
+    const buildBuckets = (
+      count: number,
+      keyFn: (i: number) => { chave: string; rotulo: string },
+      bucketIndexFn: (monthZeroBased: number) => number,
+    ): ItemPeriodBucket[] => {
+      const raw = Array.from({ length: count }, (_, i) => ({
+        ...keyFn(i),
+        compras: 0,
+        quantidadeTotal: 0,
+        valorTotal: 0,
+      }));
+      for (const p of purchasesOfYear) {
+        const idx = bucketIndexFn(p.data.getUTCMonth());
+        const b = raw[idx];
+        if (!b) continue;
+        b.compras += 1;
+        b.quantidadeTotal += p.quantidadeItens;
+        b.valorTotal += p.valorTotal;
+      }
+      return raw.map((b) => ({
+        chave: b.chave,
+        rotulo: b.rotulo,
+        compras: b.compras,
+        quantidadeTotal: round3(b.quantidadeTotal),
+        valorTotal: round2(b.valorTotal),
+        mediaValorUnitario: b.compras > 0 ? round2(b.valorTotal / b.compras) : 0,
+      }));
+    };
+
+    const MONTH_SHORT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const mensal = buildBuckets(
+      12,
+      (i) => ({ chave: `${anoReferencia}-${String(i + 1).padStart(2, '0')}`, rotulo: MONTH_SHORT[i] }),
+      (m) => m,
+    );
+    const bimestral = buildBuckets(
+      6,
+      (i) => ({ chave: `B${i + 1}`, rotulo: `${i + 1}º Bim` }),
+      (m) => Math.floor(m / 2),
+    );
+    const trimestral = buildBuckets(
+      4,
+      (i) => ({ chave: `T${i + 1}`, rotulo: `${i + 1}º Tri` }),
+      (m) => Math.floor(m / 3),
+    );
+
+    const byYearMap = new Map<number, { compras: number; quantidadeTotal: number; valorTotal: number }>();
+    for (const p of allPurchases) {
+      const y = p.data.getUTCFullYear();
+      const cur = byYearMap.get(y) ?? { compras: 0, quantidadeTotal: 0, valorTotal: 0 };
+      cur.compras += 1;
+      cur.quantidadeTotal += p.quantidadeItens;
+      cur.valorTotal += p.valorTotal;
+      byYearMap.set(y, cur);
+    }
+    const anual: ItemPeriodBucket[] = [...byYearMap.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([y, b]) => ({
+        chave: String(y),
+        rotulo: String(y),
+        compras: b.compras,
+        quantidadeTotal: round3(b.quantidadeTotal),
+        valorTotal: round2(b.valorTotal),
+        mediaValorUnitario: b.compras > 0 ? round2(b.valorTotal / b.compras) : 0,
+      }));
+
+    const activeMonthsInYear = mensal.filter((m) => m.compras > 0).length;
+    let agrupamentoSugerido: ItemPeriodGranularity = 'MENSAL';
+    if (!requestedYear && anosDisponiveis.length >= 2 && activeMonthsInYear <= 1) {
+      agrupamentoSugerido = 'ANUAL';
+    } else if (activeMonthsInYear >= 4) {
+      agrupamentoSugerido = 'MENSAL';
+    } else if (activeMonthsInYear === 3) {
+      agrupamentoSugerido = 'TRIMESTRAL';
+    } else if (activeMonthsInYear === 2) {
+      agrupamentoSugerido = 'BIMESTRAL';
+    } else if (anosDisponiveis.length > 1) {
+      agrupamentoSugerido = 'ANUAL';
+    }
+
+    // Principais itens comprados na loja
+    const itemsMap = new Map<
+      string,
+      {
+        nome: string;
+        categoria: string;
+        compras: number;
+        quantidadeTotal: number;
+        valorTotal: number;
+        somaUnit: number;
+      }
+    >();
+    for (const r of activeRows) {
+      const k = normalizeSearchText(r.nome);
+      const unit = Number(r.valorUnitario);
+      const cur = itemsMap.get(k);
+      if (!cur) {
+        itemsMap.set(k, {
+          nome: r.nome.trim(),
+          categoria: r.categoria,
+          compras: 1,
+          quantidadeTotal: Number(r.quantidade),
+          valorTotal: Number(r.valorTotal),
+          somaUnit: unit,
+        });
+      } else {
+        cur.compras += 1;
+        cur.quantidadeTotal += Number(r.quantidade);
+        cur.valorTotal += Number(r.valorTotal);
+        cur.somaUnit += unit;
+      }
+    }
+    const principaisItens: StoreTopItemSummary[] = [...itemsMap.values()]
+      .map((it) => ({
+        nome: it.nome,
+        categoria: it.categoria,
+        compras: it.compras,
+        quantidadeTotal: round3(it.quantidadeTotal),
+        valorTotal: round2(it.valorTotal),
+        mediaValorUnitario: round2(it.somaUnit / it.compras),
+      }))
+      .sort((a, b) => b.valorTotal - a.valorTotal || b.compras - a.compras);
+
+    // Por Meio de Pagamento
+    const pmMap = new Map<
+      string,
+      { meioPagamento: string; modalidade: ModalidadePagamento; compras: number; valorTotal: number }
+    >();
+    for (const p of activePurchases) {
+      const cur = pmMap.get(p.meioPagamento);
+      if (!cur) {
+        pmMap.set(p.meioPagamento, {
+          meioPagamento: p.meioPagamento,
+          modalidade: p.modalidade,
+          compras: 1,
+          valorTotal: p.valorTotal,
+        });
+      } else {
+        cur.compras += 1;
+        cur.valorTotal = round2(cur.valorTotal + p.valorTotal);
+      }
+    }
+    const porMeioPagamento = [...pmMap.values()].sort(
+      (a, b) => b.valorTotal - a.valorTotal || b.compras - a.compras,
+    );
+
+    return {
+      termo,
+      anoReferencia,
+      anosDisponiveis: anosDisponiveis.length ? anosDisponiveis : [currentYear],
+      encontrado: true,
+      resumo: {
+        vezesCompradoAno,
+        vezesCompradoTotal,
+        mediaComprasPorMes,
+        mediaItensPorCompra,
+        mediaUnidadesPorCompra,
+        totalItensLancados,
+        quantidadeTotalUnidades,
+        ticketMedioPorCompra,
+        menorCompra,
+        maiorCompra,
+        gastoTotal,
+        gastoAno,
+      },
+      agrupamentoSugerido,
+      seriesTemporais: {
+        mensal,
+        bimestral,
+        trimestral,
+        anual,
+      },
+      principaisItens,
+      porMeioPagamento,
+      comprasAgrupadas: activePurchases,
       sugestoes,
     };
   }
