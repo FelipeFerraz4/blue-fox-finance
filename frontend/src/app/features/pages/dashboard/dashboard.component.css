@@ -339,6 +339,32 @@
   white-space: nowrap;
 }
 
+.item-summary-desc {
+  margin: 0 0 0.5rem 0;
+  line-height: 1.4;
+}
+
+.item-summary-link {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  text-decoration: none;
+  color: inherit;
+  border-radius: 8px;
+  padding: 0.15rem 0.25rem;
+  transition: background 0.15s ease;
+}
+
+.item-summary-link:hover {
+  background: var(--surface-brand);
+}
+
+.item-summary-link:hover .open-main strong {
+  color: var(--link);
+}
+
 /* ---------- Contas ---------- */
 .bills-summary {
   display: flex;

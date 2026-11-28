@@ -133,7 +133,7 @@ export class AppComponent implements OnInit {
 
   /** Rotas do sistema interno; fora delas (404) vale o layout público. */
   private isAppRoute(url: string): boolean {
-    return /^\/(dashboard|expenses|bills|payment-methods|stores|buyers|admin|lancamentos|analytics|analises|contas|meios-pagamento|lojas|compradores)(\/|$)/.test(url);
+    return /^\/(dashboard|item-analysis|analise-itens|expenses|bills|payment-methods|stores|buyers|admin|lancamentos|analytics|analises|contas|meios-pagamento|lojas|compradores)(\/|$)/.test(url);
   }
 
   private updateLayoutState(url: string): void {

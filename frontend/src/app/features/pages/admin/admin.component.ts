@@ -167,6 +167,10 @@ interface AdminModuleCard {
                 <rect x="14" y="12" width="7" height="9"/>
                 <rect x="3" y="16" width="7" height="5"/>
               </svg>
+              <svg *ngIf="card.icon === 'search'" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
             </div>
 
             <span *ngIf="card.badge" class="card-badge" [ngClass]="card.badgeType || 'primary'">
@@ -777,6 +781,16 @@ export class AdminComponent implements OnInit {
       route: '/dashboard',
       icon: 'chart',
       color: '#38b6ff',
+    },
+    {
+      title: 'Busca & Análise de Itens',
+      category: 'Visão Geral & Indicadores',
+      description: 'Pesquise produtos comprados para ver recorrência no ano, preço médio, comparativo por loja e histórico.',
+      route: '/item-analysis',
+      badge: 'Análise',
+      badgeType: 'cyan',
+      icon: 'search',
+      color: '#0284c7',
     },
   ];
 

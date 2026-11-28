@@ -1,5 +1,5 @@
 <div class="dashboard-page">
-  <!-- Cabeçalho -->
+    <!-- Cabeçalho -->
   <div class="page-header">
     <div class="page-header-content">
       <div class="title-with-pill">
@@ -13,6 +13,14 @@
         <h1 class="page-title">{{ 'Dashboard' | t }}</h1>
       </div>
     </div>
+
+    <a routerLink="/item-analysis" class="btn btn-secondary btn-pill">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+        <circle cx="11" cy="11" r="8" />
+        <line x1="21" y1="21" x2="16.65" y2="16.65" />
+      </svg>
+      <span>{{ 'Busca & Análise de Itens' | t }}</span>
+    </a>
   </div>
 
   <!-- Barra de filtros (fixa no topo) -->
@@ -218,6 +226,38 @@
           role="img"
           [attr.aria-label]="'Contas pagas e pendentes por mês. Clique num mês para filtrar.' | t"
         ></div>
+      </app-chart-card>
+
+      <!-- Card resumo de Busca & Análise por Item com link para a página dedicada -->
+      <app-chart-card
+        [title]="'Análise por Item' | t"
+        [empty]="topItemsSummary().length === 0"
+        [refreshing]="refreshing()"
+      >
+        <a card-actions routerLink="/item-analysis" class="card-link">{{ 'Buscar item' | t }} ›</a>
+        <p class="muted item-summary-desc">
+          {{ 'Itens mais recorrentes neste período. Toque em um item para ver médias, lojas e histórico completo:' | t }}
+        </p>
+        <ul class="open-list item-summary-list">
+          @for (item of topItemsSummary(); track item.nome) {
+            <li>
+              <a
+                [routerLink]="['/item-analysis']"
+                [queryParams]="{ q: item.nome }"
+                class="item-summary-link"
+              >
+                <div class="open-main">
+                  <strong>{{ item.nome }}</strong>
+                  <span class="muted">{{ item.categoria }} · {{ '{n}x no período' | t: { n: item.count } }}</span>
+                </div>
+                <div class="open-side">
+                  <strong>{{ item.total | money }}</strong>
+                  <span class="muted">{{ 'Média:' | t }} {{ item.media | money }}</span>
+                </div>
+              </a>
+            </li>
+          }
+        </ul>
       </app-chart-card>
     </div>
 
