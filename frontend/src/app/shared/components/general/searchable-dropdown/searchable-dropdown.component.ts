@@ -289,7 +289,12 @@ export class SearchableDropdownComponent implements ControlValueAccessor, OnInit
         break;
       case 'Tab':
         if (this.isOpen) {
-          this.closeDropdown();
+          const term = this.displayValue.trim();
+          if (this.allowCreate && this.createOnBlur && this.isTyping && term && this.canCreateCustomOption) {
+            this.handleCreateNew();
+          } else {
+            this.closeDropdown();
+          }
         }
         break;
     }
