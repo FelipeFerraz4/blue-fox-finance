@@ -155,6 +155,28 @@ export interface ItemAnalysisResult {
 
 export type AnalysisTabMode = 'item' | 'store';
 
+export type AnalysisGroupType = 'ITEM' | 'LOJA';
+
+export interface AnalysisGroup {
+  id: string;
+  tipo: AnalysisGroupType;
+  nome: string;
+  itens: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAnalysisGroupDto {
+  tipo: AnalysisGroupType;
+  nome: string;
+  itens: string[];
+}
+
+export interface UpdateAnalysisGroupDto {
+  nome?: string;
+  itens?: string[];
+}
+
 export interface StoreCatalogEntry {
   loja: string;
   categoriaLoja: string | null;

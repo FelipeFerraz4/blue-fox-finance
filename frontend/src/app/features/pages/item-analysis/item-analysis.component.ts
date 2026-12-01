@@ -6,6 +6,7 @@ import { NgxEchartsDirective, provideEchartsCore } from 'ngx-echarts';
 import { echarts } from '../dashboard/echarts.setup';
 import { AnalyticsService } from '../../../core/services/analytics/analytics.service';
 import {
+  AnalysisGroup,
   AnalysisTabMode,
   ItemAnalysisResult,
   ItemCatalogEntry,
@@ -31,6 +32,7 @@ import { t } from '../../../core/i18n/i18n';
 import { formatDate, formatMoney } from '../../../core/i18n/format';
 
 const PAGE_SIZE = 15;
+type SelectionMode = 'single' | 'group';
 
 @Component({
   selector: 'app-item-analysis',
@@ -60,7 +62,10 @@ export class ItemAnalysisComponent implements OnInit {
   // --- Estado da Aba "Por Item" ---
   readonly catalog = signal<ItemCatalogEntry[]>([]);
   readonly loadingCatalog = signal(true);
+  readonly itemSearchMode = signal<SelectionMode>('single');
   readonly selectedQuery = signal<string>('');
+  readonly selectedGroupItems = signal<string[]>([]);
+  readonly activeItemGroupId = signal<string | null>(null);
   readonly selectedYear = signal<number | null>(null);
   readonly analysis = signal<ItemAnalysisResult | null>(null);
   readonly loadingAnalysis = signal(false);
@@ -68,10 +73,20 @@ export class ItemAnalysisComponent implements OnInit {
   readonly granularity = signal<ItemPeriodGranularity>('MENSAL');
   readonly page = signal(1);
 
+  // Grupos salvos de Itens
+  readonly itemGroups = signal<AnalysisGroup[]>([]);
+  readonly showSaveItemGroup = signal(false);
+  readonly itemGroupNameDraft = signal('');
+  readonly editingItemGroupId = signal<string | null>(null);
+  readonly savingItemGroup = signal(false);
+
   // --- Estado da Aba "Por Loja" ---
   readonly storeCatalog = signal<StoreCatalogEntry[]>([]);
   readonly loadingStoreCatalog = signal(true);
+  readonly storeSearchMode = signal<SelectionMode>('single');
   readonly selectedStoreQuery = signal<string>('');
+  readonly selectedGroupStores = signal<string[]>([]);
+  readonly activeStoreGroupId = signal<string | null>(null);
   readonly selectedStoreYear = signal<number | null>(null);
   readonly storeAnalysis = signal<StoreAnalysisResult | null>(null);
   readonly loadingStoreAnalysis = signal(false);
@@ -79,6 +94,13 @@ export class ItemAnalysisComponent implements OnInit {
   readonly storeGranularity = signal<ItemPeriodGranularity>('MENSAL');
   readonly storePage = signal(1);
   readonly expandedPurchases = signal<Set<string>>(new Set());
+
+  // Grupos salvos de Lojas
+  readonly storeGroups = signal<AnalysisGroup[]>([]);
+  readonly showSaveStoreGroup = signal(false);
+  readonly storeGroupNameDraft = signal('');
+  readonly editingStoreGroupId = signal<string | null>(null);
+  readonly savingStoreGroup = signal(false);
 
   private readonly chartTheme = computed(() => {
     const eff = this.theme.effective();
@@ -223,6 +245,8 @@ export class ItemAnalysisComponent implements OnInit {
 
     const initialQuery = this.route.snapshot.queryParamMap.get('q')?.trim() ?? '';
 
+    this.loadGroups();
+
     this.api.getItemCatalog().subscribe({
       next: (items) => {
         this.catalog.set(items);
@@ -258,6 +282,16 @@ export class ItemAnalysisComponent implements OnInit {
     });
   }
 
+  loadGroups(): void {
+    this.api.listGroups().subscribe({
+      next: (groups) => {
+        this.itemGroups.set(groups.filter((g) => g.tipo === 'ITEM'));
+        this.storeGroups.set(groups.filter((g) => g.tipo === 'LOJA'));
+      },
+      error: () => {},
+    });
+  }
+
   setTab(tab: AnalysisTabMode): void {
     this.activeTab.set(tab);
     const q = tab === 'store' ? this.selectedStoreQuery() : this.selectedQuery();
@@ -267,6 +301,8 @@ export class ItemAnalysisComponent implements OnInit {
   /** Abre diretamente a análise de uma loja (ex.: clicando numa loja dentro da aba Por Item). */
   openStoreAnalysis(storeName: string): void {
     this.activeTab.set('store');
+    this.storeSearchMode.set('single');
+    this.activeStoreGroupId.set(null);
     this.selectedStoreYear.set(null);
     this.searchStore(storeName, null, true);
   }
@@ -274,12 +310,30 @@ export class ItemAnalysisComponent implements OnInit {
   /** Abre diretamente a análise de um item (ex.: clicando num item dentro do accordion da loja). */
   openItemAnalysis(itemName: string): void {
     this.activeTab.set('item');
+    this.itemSearchMode.set('single');
+    this.activeItemGroupId.set(null);
     this.selectedYear.set(null);
     this.search(itemName, null, true);
   }
 
   // --- Ações da Aba "Por Item" ---
+  setItemSearchMode(mode: SelectionMode): void {
+    this.itemSearchMode.set(mode);
+    if (mode === 'single') {
+      this.showSaveItemGroup.set(false);
+      this.editingItemGroupId.set(null);
+    } else if (this.selectedQuery() && !this.selectedGroupItems().length) {
+      const exact = this.catalog().find(
+        (c) => c.nome.toLowerCase() === this.selectedQuery().toLowerCase(),
+      );
+      if (exact) {
+        this.selectedGroupItems.set([exact.nome]);
+      }
+    }
+  }
+
   onSelectOption(value: string | null): void {
+    this.activeItemGroupId.set(null);
     if (!value) {
       this.selectedQuery.set('');
       this.analysis.set(null);
@@ -292,14 +346,93 @@ export class ItemAnalysisComponent implements OnInit {
   onSearchCustomTerm(term: string): void {
     const q = term.trim();
     if (!q) return;
+    this.activeItemGroupId.set(null);
     this.selectedYear.set(null);
     this.search(q);
   }
 
+  onGroupItemsChange(items: string[] | null): void {
+    this.selectedGroupItems.set(items ?? []);
+  }
+
+  analyzeSelectedItemGroup(groupLabel?: string, groupId: string | null = null): void {
+    const items = this.selectedGroupItems();
+    if (!items.length) return;
+    this.activeItemGroupId.set(groupId);
+    this.selectedYear.set(null);
+    const label = groupLabel || items.join(', ');
+    this.search(label, null, true, items, groupId);
+  }
+
+  selectSavedItemGroup(group: AnalysisGroup): void {
+    this.itemSearchMode.set('group');
+    this.selectedGroupItems.set([...group.itens]);
+    this.activeItemGroupId.set(group.id);
+    this.selectedYear.set(null);
+    this.showSaveItemGroup.set(false);
+    this.editingItemGroupId.set(null);
+    this.search(group.nome, null, true, group.itens, group.id);
+  }
+
+  openSaveItemGroup(editing?: AnalysisGroup): void {
+    if (editing) {
+      this.itemSearchMode.set('group');
+      this.selectedGroupItems.set([...editing.itens]);
+      this.editingItemGroupId.set(editing.id);
+      this.itemGroupNameDraft.set(editing.nome);
+    } else {
+      this.editingItemGroupId.set(null);
+      this.itemGroupNameDraft.set('');
+    }
+    this.showSaveItemGroup.set(true);
+  }
+
+  saveItemGroup(): void {
+    const nome = this.itemGroupNameDraft().trim();
+    const itens = this.selectedGroupItems();
+    if (!nome || !itens.length || this.savingItemGroup()) return;
+
+    this.savingItemGroup.set(true);
+    const editId = this.editingItemGroupId();
+    const req$ = editId
+      ? this.api.updateGroup(editId, { nome, itens })
+      : this.api.createGroup({ tipo: 'ITEM', nome, itens });
+
+    req$.subscribe({
+      next: (saved) => {
+        this.savingItemGroup.set(false);
+        this.showSaveItemGroup.set(false);
+        this.editingItemGroupId.set(null);
+        this.loadGroups();
+        this.selectSavedItemGroup(saved);
+      },
+      error: (err) => {
+        this.savingItemGroup.set(false);
+        const msg = err?.error?.message;
+        this.error.set(Array.isArray(msg) ? msg.join(' ') : msg || t('Não foi possível salvar o grupo.'));
+      },
+    });
+  }
+
+  deleteSavedItemGroup(group: AnalysisGroup, event: MouseEvent): void {
+    event.stopPropagation();
+    this.api.deleteGroup(group.id).subscribe({
+      next: () => {
+        if (this.activeItemGroupId() === group.id) {
+          this.activeItemGroupId.set(null);
+        }
+        this.loadGroups();
+      },
+      error: () => {},
+    });
+  }
+
   selectYear(year: number | null): void {
     this.selectedYear.set(year);
-    if (this.selectedQuery()) {
-      this.search(this.selectedQuery(), year);
+    const items = this.itemSearchMode() === 'group' ? this.selectedGroupItems() : undefined;
+    const groupId = this.activeItemGroupId();
+    if (this.selectedQuery() || (items && items.length > 0)) {
+      this.search(this.selectedQuery(), year, true, items, groupId);
     }
   }
 
@@ -307,9 +440,15 @@ export class ItemAnalysisComponent implements OnInit {
     this.granularity.set(g);
   }
 
-  search(query: string, year: number | null = this.selectedYear(), updateUrl = true): void {
+  search(
+    query: string,
+    year: number | null = this.selectedYear(),
+    updateUrl = true,
+    items?: string[],
+    groupId: string | null = this.activeItemGroupId(),
+  ): void {
     const q = query.trim();
-    if (!q) return;
+    if (!q && (!items || !items.length) && !groupId) return;
 
     this.selectedQuery.set(q);
     this.loadingAnalysis.set(true);
@@ -319,7 +458,7 @@ export class ItemAnalysisComponent implements OnInit {
       this.syncUrl('item', q);
     }
 
-    this.api.analyzeItem(q, year).subscribe({
+    this.api.analyzeItem(q, year, items, groupId).subscribe({
       next: (res) => {
         this.analysis.set(res);
         this.granularity.set(res.agrupamentoSugerido);
@@ -339,7 +478,23 @@ export class ItemAnalysisComponent implements OnInit {
   }
 
   // --- Ações da Aba "Por Loja" ---
+  setStoreSearchMode(mode: SelectionMode): void {
+    this.storeSearchMode.set(mode);
+    if (mode === 'single') {
+      this.showSaveStoreGroup.set(false);
+      this.editingStoreGroupId.set(null);
+    } else if (this.selectedStoreQuery() && !this.selectedGroupStores().length) {
+      const exact = this.storeCatalog().find(
+        (c) => c.loja.toLowerCase() === this.selectedStoreQuery().toLowerCase(),
+      );
+      if (exact) {
+        this.selectedGroupStores.set([exact.loja]);
+      }
+    }
+  }
+
   onSelectStoreOption(value: string | null): void {
+    this.activeStoreGroupId.set(null);
     if (!value) {
       this.selectedStoreQuery.set('');
       this.storeAnalysis.set(null);
@@ -352,14 +507,95 @@ export class ItemAnalysisComponent implements OnInit {
   onSearchCustomStoreTerm(term: string): void {
     const q = term.trim();
     if (!q) return;
+    this.activeStoreGroupId.set(null);
     this.selectedStoreYear.set(null);
     this.searchStore(q);
   }
 
+  onGroupStoresChange(stores: string[] | null): void {
+    this.selectedGroupStores.set(stores ?? []);
+  }
+
+  analyzeSelectedStoreGroup(groupLabel?: string, groupId: string | null = null): void {
+    const stores = this.selectedGroupStores();
+    if (!stores.length) return;
+    this.activeStoreGroupId.set(groupId);
+    this.selectedStoreYear.set(null);
+    const label = groupLabel || stores.join(', ');
+    this.searchStore(label, null, true, stores, groupId);
+  }
+
+  selectSavedStoreGroup(group: AnalysisGroup): void {
+    this.storeSearchMode.set('group');
+    this.selectedGroupStores.set([...group.itens]);
+    this.activeStoreGroupId.set(group.id);
+    this.selectedStoreYear.set(null);
+    this.showSaveStoreGroup.set(false);
+    this.editingStoreGroupId.set(null);
+    this.searchStore(group.nome, null, true, group.itens, group.id);
+  }
+
+  openSaveStoreGroup(editing?: AnalysisGroup): void {
+    if (editing) {
+      this.storeSearchMode.set('group');
+      this.selectedGroupStores.set([...editing.itens]);
+      this.editingStoreGroupId.set(editing.id);
+      this.storeGroupNameDraft.set(editing.nome);
+    } else {
+      this.editingStoreGroupId.set(null);
+      this.storeGroupNameDraft.set('');
+    }
+    this.showSaveStoreGroup.set(true);
+  }
+
+  saveStoreGroup(): void {
+    const nome = this.storeGroupNameDraft().trim();
+    const itens = this.selectedGroupStores();
+    if (!nome || !itens.length || this.savingStoreGroup()) return;
+
+    this.savingStoreGroup.set(true);
+    const editId = this.editingStoreGroupId();
+    const req$ = editId
+      ? this.api.updateGroup(editId, { nome, itens })
+      : this.api.createGroup({ tipo: 'LOJA', nome, itens });
+
+    req$.subscribe({
+      next: (saved) => {
+        this.savingStoreGroup.set(false);
+        this.showSaveStoreGroup.set(false);
+        this.editingStoreGroupId.set(null);
+        this.loadGroups();
+        this.selectSavedStoreGroup(saved);
+      },
+      error: (err) => {
+        this.savingStoreGroup.set(false);
+        const msg = err?.error?.message;
+        this.storeError.set(
+          Array.isArray(msg) ? msg.join(' ') : msg || t('Não foi possível salvar o grupo.'),
+        );
+      },
+    });
+  }
+
+  deleteSavedStoreGroup(group: AnalysisGroup, event: MouseEvent): void {
+    event.stopPropagation();
+    this.api.deleteGroup(group.id).subscribe({
+      next: () => {
+        if (this.activeStoreGroupId() === group.id) {
+          this.activeStoreGroupId.set(null);
+        }
+        this.loadGroups();
+      },
+      error: () => {},
+    });
+  }
+
   selectStoreYear(year: number | null): void {
     this.selectedStoreYear.set(year);
-    if (this.selectedStoreQuery()) {
-      this.searchStore(this.selectedStoreQuery(), year);
+    const stores = this.storeSearchMode() === 'group' ? this.selectedGroupStores() : undefined;
+    const groupId = this.activeStoreGroupId();
+    if (this.selectedStoreQuery() || (stores && stores.length > 0)) {
+      this.searchStore(this.selectedStoreQuery(), year, true, stores, groupId);
     }
   }
 
@@ -367,9 +603,15 @@ export class ItemAnalysisComponent implements OnInit {
     this.storeGranularity.set(g);
   }
 
-  searchStore(query: string, year: number | null = this.selectedStoreYear(), updateUrl = true): void {
+  searchStore(
+    query: string,
+    year: number | null = this.selectedStoreYear(),
+    updateUrl = true,
+    stores?: string[],
+    groupId: string | null = this.activeStoreGroupId(),
+  ): void {
     const q = query.trim();
-    if (!q) return;
+    if (!q && (!stores || !stores.length) && !groupId) return;
 
     this.selectedStoreQuery.set(q);
     this.loadingStoreAnalysis.set(true);
@@ -379,12 +621,11 @@ export class ItemAnalysisComponent implements OnInit {
       this.syncUrl('store', q);
     }
 
-    this.api.analyzeStore(q, year).subscribe({
+    this.api.analyzeStore(q, year, stores, groupId).subscribe({
       next: (res) => {
         this.storeAnalysis.set(res);
         this.storeGranularity.set(res.agrupamentoSugerido);
         this.storePage.set(1);
-        // Expande automaticamente a compra mais recente para mostrar o funcionamento do accordion
         const firstId = res.comprasAgrupadas[0]?.id;
         this.expandedPurchases.set(firstId ? new Set([firstId]) : new Set());
         this.loadingStoreAnalysis.set(false);

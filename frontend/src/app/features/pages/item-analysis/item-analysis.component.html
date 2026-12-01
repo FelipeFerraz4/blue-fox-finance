@@ -66,23 +66,77 @@
   <!-- ABA 1: ANÁLISE POR ITEM                                               -->
   <!-- ===================================================================== -->
   @if (activeTab() === 'item') {
-    <!-- Card de Busca de Item -->
+    <!-- Card de Busca de Item (Individual ou Agrupado) -->
     <div class="card search-card">
+      <div class="mode-switch-row">
+        <div class="selection-mode-pills" role="group" [attr.aria-label]="'Modo de seleção' | t">
+          <button
+            type="button"
+            class="pill-btn"
+            [class.active]="itemSearchMode() === 'single'"
+            (click)="setItemSearchMode('single')"
+          >
+            {{ 'Item único ou termo' | t }}
+          </button>
+          <button
+            type="button"
+            class="pill-btn"
+            [class.active]="itemSearchMode() === 'group'"
+            (click)="setItemSearchMode('group')"
+          >
+            {{ 'Agrupar itens (múltiplos)' | t }}
+          </button>
+        </div>
+
+        @if (itemSearchMode() === 'group' && selectedGroupItems().length > 0) {
+          <div class="group-actions-inline">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm btn-pill"
+              (click)="analyzeSelectedItemGroup()"
+            >
+              {{ 'Analisar grupo ({n})' | t: { n: selectedGroupItems().length } }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm btn-pill"
+              (click)="openSaveItemGroup()"
+            >
+              {{ (editingItemGroupId() ? 'Editar nome do grupo' : 'Salvar grupo') | t }}
+            </button>
+          </div>
+        }
+      </div>
+
       <div class="search-row">
         <div class="search-input-col">
-          <label class="form-label">{{ 'Selecione ou pesquise um item' | t }}</label>
-          <app-searchable-dropdown
-            [options]="dropdownOptions()"
-            [value]="selectedQuery()"
-            (valueChange)="onSelectOption($event)"
-            [placeholder]="'Ex: Banana Prata, Arroz, Leite...' | t"
-            [searchPlaceholder]="'Digite o nome do item (ex: banana prata)...' | t"
-            [allowCreate]="true"
-            [createOnBlur]="false"
-            [createOptionText]="'🔍 Buscar todos os itens com:' | t"
-            (createNew)="onSearchCustomTerm($event)"
-            [loading]="loadingCatalog()"
-          ></app-searchable-dropdown>
+          @if (itemSearchMode() === 'single') {
+            <label class="form-label">{{ 'Selecione ou pesquise um item' | t }}</label>
+            <app-searchable-dropdown
+              [options]="dropdownOptions()"
+              [value]="selectedQuery()"
+              (valueChange)="onSelectOption($event)"
+              [placeholder]="'Ex: Banana Prata, Arroz, Leite...' | t"
+              [searchPlaceholder]="'Digite o nome do item (ex: banana prata)...' | t"
+              [allowCreate]="true"
+              [createOnBlur]="false"
+              [createOptionText]="'🔍 Buscar todos os itens com:' | t"
+              (createNew)="onSearchCustomTerm($event)"
+              [loading]="loadingCatalog()"
+            ></app-searchable-dropdown>
+          } @else {
+            <label class="form-label">{{ 'Selecione vários itens para agrupar (ex.: todas as bananas)' | t }}</label>
+            <app-searchable-dropdown
+              [options]="dropdownOptions()"
+              [multiple]="true"
+              [maxDisplayedTags]="4"
+              [value]="selectedGroupItems()"
+              (valueChange)="onGroupItemsChange($event)"
+              [placeholder]="'Marque os itens que deseja agrupar...' | t"
+              [searchPlaceholder]="'Pesquisar itens (ex: banana)...' | t"
+              [loading]="loadingCatalog()"
+            ></app-searchable-dropdown>
+          }
         </div>
 
         @if (analysis(); as data) {
@@ -114,6 +168,71 @@
         }
       </div>
 
+      <!-- Formulário inline para salvar/renomear grupo de itens -->
+      @if (showSaveItemGroup()) {
+        <div class="save-group-bar">
+          <input
+            type="text"
+            class="form-control save-group-input"
+            [ngModel]="itemGroupNameDraft()"
+            (ngModelChange)="itemGroupNameDraft.set($event)"
+            (keydown.enter)="saveItemGroup()"
+            [placeholder]="'Nome do grupo (ex: Bananas)' | t"
+            maxlength="80"
+          />
+          <button
+            type="button"
+            class="btn btn-primary btn-sm btn-pill"
+            [disabled]="savingItemGroup() || !itemGroupNameDraft().trim() || !selectedGroupItems().length"
+            (click)="saveItemGroup()"
+          >
+            {{ (savingItemGroup() ? 'Salvando…' : 'Confirmar') | t }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="showSaveItemGroup.set(false)"
+          >
+            {{ 'Cancelar' | t }}
+          </button>
+        </div>
+      }
+
+      <!-- Chips de Grupos Salvos de Itens -->
+      @if (itemGroups().length > 0) {
+        <div class="quick-items-row">
+          <span class="quick-label">{{ 'Grupos salvos:' | t }}</span>
+          @for (grp of itemGroups(); track grp.id) {
+            <div class="saved-group-chip" [class.active]="activeItemGroupId() === grp.id">
+              <button
+                type="button"
+                class="saved-group-select"
+                (click)="selectSavedItemGroup(grp)"
+                [title]="grp.itens.join(', ')"
+              >
+                📦 {{ grp.nome }} <span class="quick-count">({{ grp.itens.length }})</span>
+              </button>
+              <button
+                type="button"
+                class="saved-group-icon-btn"
+                (click)="openSaveItemGroup(grp)"
+                [title]="'Editar grupo' | t"
+              >
+                ✏️
+              </button>
+              <button
+                type="button"
+                class="saved-group-icon-btn"
+                (click)="deleteSavedItemGroup(grp, $event)"
+                [title]="'Excluir grupo' | t"
+              >
+                ✕
+              </button>
+            </div>
+          }
+        </div>
+      }
+
       @if (topItems().length > 0) {
         <div class="quick-items-row">
           <span class="quick-label">{{ 'Mais comprados:' | t }}</span>
@@ -121,8 +240,8 @@
             <button
               type="button"
               class="quick-chip"
-              [class.active]="selectedQuery().toLowerCase() === item.nome.toLowerCase()"
-              (click)="onSelectOption(item.nome)"
+              [class.active]="itemSearchMode() === 'single' && selectedQuery().toLowerCase() === item.nome.toLowerCase()"
+              (click)="setItemSearchMode('single'); onSelectOption(item.nome)"
             >
               {{ item.nome }} <span class="quick-count">{{ item.compras }}x</span>
             </button>
@@ -318,23 +437,77 @@
   <!-- ABA 2: ANÁLISE POR LOJA (COM COMPRAS AGRUPADAS EM ACCORDION)          -->
   <!-- ===================================================================== -->
   @if (activeTab() === 'store') {
-    <!-- Card de Busca de Loja -->
+    <!-- Card de Busca de Loja (Individual ou Agrupada) -->
     <div class="card search-card">
+      <div class="mode-switch-row">
+        <div class="selection-mode-pills" role="group" [attr.aria-label]="'Modo de seleção' | t">
+          <button
+            type="button"
+            class="pill-btn"
+            [class.active]="storeSearchMode() === 'single'"
+            (click)="setStoreSearchMode('single')"
+          >
+            {{ 'Loja única ou termo' | t }}
+          </button>
+          <button
+            type="button"
+            class="pill-btn"
+            [class.active]="storeSearchMode() === 'group'"
+            (click)="setStoreSearchMode('group')"
+          >
+            {{ 'Agrupar lojas (múltiplas)' | t }}
+          </button>
+        </div>
+
+        @if (storeSearchMode() === 'group' && selectedGroupStores().length > 0) {
+          <div class="group-actions-inline">
+            <button
+              type="button"
+              class="btn btn-primary btn-sm btn-pill"
+              (click)="analyzeSelectedStoreGroup()"
+            >
+              {{ 'Analisar grupo ({n})' | t: { n: selectedGroupStores().length } }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm btn-pill"
+              (click)="openSaveStoreGroup()"
+            >
+              {{ (editingStoreGroupId() ? 'Editar nome do grupo' : 'Salvar grupo') | t }}
+            </button>
+          </div>
+        }
+      </div>
+
       <div class="search-row">
         <div class="search-input-col">
-          <label class="form-label">{{ 'Selecione ou pesquise uma loja' | t }}</label>
-          <app-searchable-dropdown
-            [options]="storeDropdownOptions()"
-            [value]="selectedStoreQuery()"
-            (valueChange)="onSelectStoreOption($event)"
-            [placeholder]="'Ex: Atacadão, Amazon, Farmácia...' | t"
-            [searchPlaceholder]="'Digite o nome da loja...' | t"
-            [allowCreate]="true"
-            [createOnBlur]="false"
-            [createOptionText]="'🔍 Buscar todas as lojas com:' | t"
-            (createNew)="onSearchCustomStoreTerm($event)"
-            [loading]="loadingStoreCatalog()"
-          ></app-searchable-dropdown>
+          @if (storeSearchMode() === 'single') {
+            <label class="form-label">{{ 'Selecione ou pesquise uma loja' | t }}</label>
+            <app-searchable-dropdown
+              [options]="storeDropdownOptions()"
+              [value]="selectedStoreQuery()"
+              (valueChange)="onSelectStoreOption($event)"
+              [placeholder]="'Ex: Atacadão, Amazon, Farmácia...' | t"
+              [searchPlaceholder]="'Digite o nome da loja...' | t"
+              [allowCreate]="true"
+              [createOnBlur]="false"
+              [createOptionText]="'🔍 Buscar todas as lojas com:' | t"
+              (createNew)="onSearchCustomStoreTerm($event)"
+              [loading]="loadingStoreCatalog()"
+            ></app-searchable-dropdown>
+          } @else {
+            <label class="form-label">{{ 'Selecione várias lojas para agrupar (ex.: restaurantes japoneses)' | t }}</label>
+            <app-searchable-dropdown
+              [options]="storeDropdownOptions()"
+              [multiple]="true"
+              [maxDisplayedTags]="4"
+              [value]="selectedGroupStores()"
+              (valueChange)="onGroupStoresChange($event)"
+              [placeholder]="'Marque as lojas que deseja agrupar...' | t"
+              [searchPlaceholder]="'Pesquisar lojas...' | t"
+              [loading]="loadingStoreCatalog()"
+            ></app-searchable-dropdown>
+          }
         </div>
 
         @if (storeAnalysis(); as sData) {
@@ -366,6 +539,71 @@
         }
       </div>
 
+      <!-- Formulário inline para salvar/renomear grupo de lojas -->
+      @if (showSaveStoreGroup()) {
+        <div class="save-group-bar">
+          <input
+            type="text"
+            class="form-control save-group-input"
+            [ngModel]="storeGroupNameDraft()"
+            (ngModelChange)="storeGroupNameDraft.set($event)"
+            (keydown.enter)="saveStoreGroup()"
+            [placeholder]="'Nome do grupo (ex: Restaurantes Japoneses)' | t"
+            maxlength="80"
+          />
+          <button
+            type="button"
+            class="btn btn-primary btn-sm btn-pill"
+            [disabled]="savingStoreGroup() || !storeGroupNameDraft().trim() || !selectedGroupStores().length"
+            (click)="saveStoreGroup()"
+          >
+            {{ (savingStoreGroup() ? 'Salvando…' : 'Confirmar') | t }}
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            (click)="showSaveStoreGroup.set(false)"
+          >
+            {{ 'Cancelar' | t }}
+          </button>
+        </div>
+      }
+
+      <!-- Chips de Grupos Salvos de Lojas -->
+      @if (storeGroups().length > 0) {
+        <div class="quick-items-row">
+          <span class="quick-label">{{ 'Grupos salvos:' | t }}</span>
+          @for (grp of storeGroups(); track grp.id) {
+            <div class="saved-group-chip" [class.active]="activeStoreGroupId() === grp.id">
+              <button
+                type="button"
+                class="saved-group-select"
+                (click)="selectSavedStoreGroup(grp)"
+                [title]="grp.itens.join(', ')"
+              >
+                🗂 {{ grp.nome }} <span class="quick-count">({{ grp.itens.length }})</span>
+              </button>
+              <button
+                type="button"
+                class="saved-group-icon-btn"
+                (click)="openSaveStoreGroup(grp)"
+                [title]="'Editar grupo' | t"
+              >
+                ✏️
+              </button>
+              <button
+                type="button"
+                class="saved-group-icon-btn"
+                (click)="deleteSavedStoreGroup(grp, $event)"
+                [title]="'Excluir grupo' | t"
+              >
+                ✕
+              </button>
+            </div>
+          }
+        </div>
+      }
+
       @if (topStores().length > 0) {
         <div class="quick-items-row">
           <span class="quick-label">{{ 'Lojas mais frequentes:' | t }}</span>
@@ -373,8 +611,8 @@
             <button
               type="button"
               class="quick-chip"
-              [class.active]="selectedStoreQuery().toLowerCase() === st.loja.toLowerCase()"
-              (click)="onSelectStoreOption(st.loja)"
+              [class.active]="storeSearchMode() === 'single' && selectedStoreQuery().toLowerCase() === st.loja.toLowerCase()"
+              (click)="setStoreSearchMode('single'); onSelectStoreOption(st.loja)"
             >
               {{ st.loja }} <span class="quick-count">{{ st.compras }}x</span>
             </button>

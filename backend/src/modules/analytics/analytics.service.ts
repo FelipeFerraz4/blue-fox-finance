@@ -1,9 +1,14 @@
-import { Injectable } from '@nestjs/common';
-import { ModalidadePagamento, TipoLancamento } from '@prisma/client';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ModalidadePagamento, Prisma, TipoGrupoAnalise, TipoLancamento } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BillsService } from '../bills/bills.service';
 import { BillScheduleHelper } from '../../common/helpers/bill-schedule.helper';
-import { AnalyticsBasis } from './dto/analytics-query.dto';
+import {
+  AnalysisGroupType,
+  AnalyticsBasis,
+  CreateAnalysisGroupDto,
+  UpdateAnalysisGroupDto,
+} from './dto/analytics-query.dto';
 
 /** Linha compacta usada pelo filtro cruzado no cliente. */
 export interface AnalyticsFact {
@@ -353,13 +358,33 @@ export class AnalyticsService {
   }
 
   /**
-   * Busca e analisa o histórico de lançamentos de um item (ex.: "banana prata").
+   * Busca e analisa o histórico de lançamentos de um item, de múltiplos itens
+   * selecionados ou de um grupo salvo de itens.
    * Quando nenhum lançamento é encontrado, retorna os 5 itens mais semelhantes em `sugestoes`.
    */
-  async analyzeItem(userId: string, rawQuery: string, requestedYear?: number): Promise<ItemAnalysisResult> {
+  async analyzeItem(
+    userId: string,
+    rawQuery: string,
+    requestedYear?: number,
+    selectedItems?: string[],
+    groupId?: string,
+  ): Promise<ItemAnalysisResult> {
     const currentMonth = BillScheduleHelper.currentMonth();
     const currentYear = Number(currentMonth.slice(0, 4));
     const currentMonthNum = Number(currentMonth.slice(5, 7));
+
+    let activeItems = (selectedItems ?? []).map((s) => s.trim()).filter(Boolean);
+    let groupName: string | null = null;
+    if (groupId) {
+      const group = await this.prisma.grupoAnalise.findFirst({
+        where: { id: groupId, userId, tipo: TipoGrupoAnalise.ITEM },
+      });
+      if (!group) {
+        throw new NotFoundException('Grupo de itens não encontrado.');
+      }
+      groupName = group.nome;
+      activeItems = group.itens;
+    }
 
     const [allRows, catalog] = await Promise.all([
       this.prisma.lancamento.findMany({
@@ -381,29 +406,33 @@ export class AnalyticsService {
       this.getItemCatalog(userId),
     ]);
 
-    const termo = rawQuery.trim();
+    const termo = groupName ?? (rawQuery.trim() || activeItems.join(', '));
     const qNorm = normalizeSearchText(termo);
     const qTokens = qNorm.split(' ').filter(Boolean);
 
-    // 1. Filtra lançamentos que contenham o termo completo ou todas as palavras do termo
-    let matchedRows = qNorm
-      ? allRows.filter((r) => {
-          const nameNorm = normalizeSearchText(r.nome);
-          if (nameNorm.includes(qNorm)) return true;
-          return qTokens.length > 0 && qTokens.every((tok) => nameNorm.includes(tok));
-        })
-      : [];
+    let matchedRows: typeof allRows = [];
+    if (activeItems.length > 0) {
+      const selectedNorms = new Set(activeItems.map((it) => normalizeSearchText(it)).filter(Boolean));
+      matchedRows = allRows.filter((r) => selectedNorms.has(normalizeSearchText(r.nome)));
+    } else if (qNorm) {
+      // 1. Filtra lançamentos que contenham o termo completo ou todas as palavras do termo
+      matchedRows = allRows.filter((r) => {
+        const nameNorm = normalizeSearchText(r.nome);
+        if (nameNorm.includes(qNorm)) return true;
+        return qTokens.length > 0 && qTokens.every((tok) => nameNorm.includes(tok));
+      });
 
-    // 2. Exemplo "banana prata" -> se não houver "banana prata" exata, mas houver "banana"
-    //    (quando o termo tem >= 2 palavras e alguma palavra principal de >= 4 letras bate)
-    if (matchedRows.length === 0 && qTokens.length > 1) {
-      const mainTokens = qTokens.filter((tok) => tok.length >= 4);
-      if (mainTokens.length > 0) {
-        matchedRows = allRows.filter((r) => {
-          const nameNorm = normalizeSearchText(r.nome);
-          const itemTokens = nameNorm.split(' ');
-          return mainTokens.some((tok) => itemTokens.includes(tok));
-        });
+      // 2. Exemplo "banana prata" -> se não houver "banana prata" exata, mas houver "banana"
+      //    (quando o termo tem >= 2 palavras e alguma palavra principal de >= 4 letras bate)
+      if (matchedRows.length === 0 && qTokens.length > 1) {
+        const mainTokens = qTokens.filter((tok) => tok.length >= 4);
+        if (mainTokens.length > 0) {
+          matchedRows = allRows.filter((r) => {
+            const nameNorm = normalizeSearchText(r.nome);
+            const itemTokens = nameNorm.split(' ');
+            return mainTokens.some((tok) => itemTokens.includes(tok));
+          });
+        }
       }
     }
 
@@ -728,14 +757,34 @@ export class AnalyticsService {
   }
 
   /**
-   * Busca e analisa o histórico de compras de uma loja, agrupando os itens de cada compra
+   * Busca e analisa o histórico de compras de uma loja, de múltiplas lojas selecionadas
+   * ou de um grupo salvo de lojas, agrupando os itens de cada compra
    * (data + loja + meio de pagamento + parcelamento) com detalhes de parcelas e itens.
    * Quando não encontra, retorna as 5 lojas mais semelhantes em `sugestoes`.
    */
-  async analyzeStore(userId: string, rawQuery: string, requestedYear?: number): Promise<StoreAnalysisResult> {
+  async analyzeStore(
+    userId: string,
+    rawQuery: string,
+    requestedYear?: number,
+    selectedStores?: string[],
+    groupId?: string,
+  ): Promise<StoreAnalysisResult> {
     const currentMonth = BillScheduleHelper.currentMonth();
     const currentYear = Number(currentMonth.slice(0, 4));
     const currentMonthNum = Number(currentMonth.slice(5, 7));
+
+    let activeStores = (selectedStores ?? []).map((s) => s.trim()).filter(Boolean);
+    let groupName: string | null = null;
+    if (groupId) {
+      const group = await this.prisma.grupoAnalise.findFirst({
+        where: { id: groupId, userId, tipo: TipoGrupoAnalise.LOJA },
+      });
+      if (!group) {
+        throw new NotFoundException('Grupo de lojas não encontrado.');
+      }
+      groupName = group.nome;
+      activeStores = group.itens;
+    }
 
     const [allRows, catalog] = await Promise.all([
       this.prisma.lancamento.findMany({
@@ -772,26 +821,30 @@ export class AnalyticsService {
       this.getStoreCatalog(userId),
     ]);
 
-    const termo = rawQuery.trim();
+    const termo = groupName ?? (rawQuery.trim() || activeStores.join(', '));
     const qNorm = normalizeSearchText(termo);
     const qTokens = qNorm.split(' ').filter(Boolean);
 
-    let matchedRows = qNorm
-      ? allRows.filter((r) => {
-          const storeNorm = normalizeSearchText(r.loja);
-          if (storeNorm.includes(qNorm)) return true;
-          return qTokens.length > 0 && qTokens.every((tok) => storeNorm.includes(tok));
-        })
-      : [];
+    let matchedRows: typeof allRows = [];
+    if (activeStores.length > 0) {
+      const selectedNorms = new Set(activeStores.map((st) => normalizeSearchText(st)).filter(Boolean));
+      matchedRows = allRows.filter((r) => selectedNorms.has(normalizeSearchText(r.loja)));
+    } else if (qNorm) {
+      matchedRows = allRows.filter((r) => {
+        const storeNorm = normalizeSearchText(r.loja);
+        if (storeNorm.includes(qNorm)) return true;
+        return qTokens.length > 0 && qTokens.every((tok) => storeNorm.includes(tok));
+      });
 
-    if (matchedRows.length === 0 && qTokens.length > 1) {
-      const mainTokens = qTokens.filter((tok) => tok.length >= 3);
-      if (mainTokens.length > 0) {
-        matchedRows = allRows.filter((r) => {
-          const storeNorm = normalizeSearchText(r.loja);
-          const storeTokens = storeNorm.split(' ');
-          return mainTokens.some((tok) => storeTokens.includes(tok));
-        });
+      if (matchedRows.length === 0 && qTokens.length > 1) {
+        const mainTokens = qTokens.filter((tok) => tok.length >= 3);
+        if (mainTokens.length > 0) {
+          matchedRows = allRows.filter((r) => {
+            const storeNorm = normalizeSearchText(r.loja);
+            const storeTokens = storeNorm.split(' ');
+            return mainTokens.some((tok) => storeTokens.includes(tok));
+          });
+        }
       }
     }
 
@@ -1321,6 +1374,77 @@ export class AnalyticsService {
         .sort((a, b) => b.ultimoMes.localeCompare(a.ultimoMes) || b.totalRestante - a.totalRestante),
       totalFuturo: round2(parcelas.reduce((acc, p) => acc + Number(p.valor), 0)),
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Grupos Salvos (Itens e Lojas)
+  // ---------------------------------------------------------------------------
+
+  async listGroups(userId: string, tipo?: AnalysisGroupType) {
+    return this.prisma.grupoAnalise.findMany({
+      where: { userId, ...(tipo ? { tipo: tipo as TipoGrupoAnalise } : {}) },
+      orderBy: { nome: 'asc' },
+    });
+  }
+
+  async findGroupByName(userId: string, tipo: AnalysisGroupType, rawName: string) {
+    const targetNorm = normalizeSearchText(rawName);
+    if (!targetNorm) return null;
+    const groups = await this.listGroups(userId, tipo);
+    return groups.find((g) => normalizeSearchText(g.nome) === targetNorm) ?? null;
+  }
+
+  async createGroup(userId: string, dto: CreateAnalysisGroupDto) {
+    try {
+      return await this.prisma.grupoAnalise.create({
+        data: {
+          userId,
+          tipo: dto.tipo as TipoGrupoAnalise,
+          nome: dto.nome,
+          itens: dto.itens,
+        },
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException(`Já existe um grupo chamado "${dto.nome}".`);
+      }
+      throw err;
+    }
+  }
+
+  async updateGroup(userId: string, id: string, dto: UpdateAnalysisGroupDto) {
+    const existing = await this.prisma.grupoAnalise.findFirst({
+      where: { id, userId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Grupo não encontrado.');
+    }
+
+    try {
+      return await this.prisma.grupoAnalise.update({
+        where: { id },
+        data: {
+          ...(dto.nome !== undefined ? { nome: dto.nome } : {}),
+          ...(dto.itens !== undefined ? { itens: dto.itens } : {}),
+        },
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException(`Já existe um grupo chamado "${dto.nome}".`);
+      }
+      throw err;
+    }
+  }
+
+  async deleteGroup(userId: string, id: string) {
+    const existing = await this.prisma.grupoAnalise.findFirst({
+      where: { id, userId },
+    });
+    if (!existing) {
+      throw new NotFoundException('Grupo não encontrado.');
+    }
+    await this.prisma.grupoAnalise.delete({ where: { id } });
+    return { deleted: true, id };
   }
 
   private yearRange(year: number) {
