@@ -58,24 +58,36 @@ export class SummaryFlow {
       return this.searchItem(u, query);
     }
 
-    const catalog = await this.analytics.getItemCatalog(u.userId);
-    if (!catalog.length) {
+    const [catalog, groups] = await Promise.all([
+      this.analytics.getItemCatalog(u.userId),
+      this.analytics.listGroups(u.userId, 'ITEM'),
+    ]);
+    if (!catalog.length && !groups.length) {
       return [{ text: t('Você ainda não tem lançamentos.') }];
     }
 
-    const top5 = catalog.slice(0, 5);
+    const groupNames = groups.slice(0, 4).map((g) => g.nome);
+    const topItems = catalog.slice(0, 5);
+    const allSuggestions = [...groupNames, ...topItems.map((it) => it.nome)];
+
     const nonce = F.nonce();
     await this.link.setState(u.canal, u.externalUserId, {
       flow: 'buscar-item',
       nonce,
-      suggestions: top5.map((it) => it.nome),
+      suggestions: allSuggestions,
     });
 
     const buttons: BotButton[][] = [
-      ...top5.map((it, idx) => [
+      ...groups.slice(0, 4).map((g, idx) => [
+        {
+          label: F.label(`📦 ${t('Grupo')}: ${g.nome} (${g.itens.length})`, 38),
+          data: `s:${nonce}:sug:${idx}`,
+        },
+      ]),
+      ...topItems.map((it, idx) => [
         {
           label: F.label(`🔎 ${it.nome} (${it.compras}x)`, 38),
-          data: `s:${nonce}:sug:${idx}`,
+          data: `s:${nonce}:sug:${groupNames.length + idx}`,
         },
       ]),
       [{ label: t('❌ Cancelar'), data: `s:${nonce}:cancel` }],
@@ -83,7 +95,7 @@ export class SummaryFlow {
 
     return [
       {
-        text: `${t('🔍 <b>Busca e análise de item</b>')}\n${t('Digite o nome do item para ver o histórico, médias e lojas (ex.: <code>banana prata</code>) ou toque num dos mais comprados:')}`,
+        text: `${t('🔍 <b>Busca e análise de item</b>')}\n${t('Digite o nome do item ou grupo (ex.: <code>banana</code>) ou toque numa das opções abaixo:')}`,
         buttons,
       },
     ];
@@ -130,7 +142,10 @@ export class SummaryFlow {
   }
 
   async searchItem(u: BotUser, query: string): Promise<BotReply[]> {
-    const result = await this.analytics.analyzeItem(u.userId, query);
+    const matchedGroup = await this.analytics.findGroupByName(u.userId, 'ITEM', query);
+    const result = matchedGroup
+      ? await this.analytics.analyzeItem(u.userId, matchedGroup.nome, undefined, matchedGroup.itens)
+      : await this.analytics.analyzeItem(u.userId, query);
 
     if (!result.encontrado) {
       if (!result.sugestoes.length) {
@@ -167,8 +182,11 @@ export class SummaryFlow {
     }
 
     const r = result.resumo;
+    const headerTitle = matchedGroup
+      ? `📦 <b>${t('Grupo')}: ${F.esc(matchedGroup.nome)}</b> <i>(${matchedGroup.itens.length})</i>`
+      : `🔍 <b>${F.esc(result.termo)}</b>`;
     const lines: string[] = [
-      `🔍 <b>${F.esc(result.termo)}</b>`,
+      headerTitle,
       '',
       `📦 ${t('Compras em {ano}: <b>{anoQtd}x</b> ({total}x no total)', { ano: result.anoReferencia, anoQtd: r.vezesCompradoAno, total: r.vezesCompradoTotal })}`,
       `📅 ${t('Média por mês ({ano}): <b>{media}/mês</b>', { ano: result.anoReferencia, media: F.quantity(r.mediaComprasPorMes) })}`,
@@ -220,24 +238,36 @@ export class SummaryFlow {
       return this.searchStore(u, query);
     }
 
-    const catalog = await this.analytics.getStoreCatalog(u.userId);
-    if (!catalog.length) {
+    const [catalog, groups] = await Promise.all([
+      this.analytics.getStoreCatalog(u.userId),
+      this.analytics.listGroups(u.userId, 'LOJA'),
+    ]);
+    if (!catalog.length && !groups.length) {
       return [{ text: t('Você ainda não tem lançamentos.') }];
     }
 
-    const top5 = catalog.slice(0, 5);
+    const groupNames = groups.slice(0, 4).map((g) => g.nome);
+    const topStores = catalog.slice(0, 5);
+    const allSuggestions = [...groupNames, ...topStores.map((st) => st.loja)];
+
     const nonce = F.nonce();
     await this.link.setState(u.canal, u.externalUserId, {
       flow: 'buscar-loja',
       nonce,
-      suggestions: top5.map((st) => st.loja),
+      suggestions: allSuggestions,
     });
 
     const buttons: BotButton[][] = [
-      ...top5.map((st, idx) => [
+      ...groups.slice(0, 4).map((g, idx) => [
+        {
+          label: F.label(`🗂 ${t('Grupo')}: ${g.nome} (${g.itens.length})`, 40),
+          data: `l:${nonce}:sug:${idx}`,
+        },
+      ]),
+      ...topStores.map((st, idx) => [
         {
           label: F.label(`🏪 ${st.loja} (${st.compras}x · ${F.brl(st.gastoTotal)})`, 40),
-          data: `l:${nonce}:sug:${idx}`,
+          data: `l:${nonce}:sug:${groupNames.length + idx}`,
         },
       ]),
       [{ label: t('❌ Cancelar'), data: `l:${nonce}:cancel` }],
@@ -245,7 +275,7 @@ export class SummaryFlow {
 
     return [
       {
-        text: `${t('🏪 <b>Busca e análise de loja</b>')}\n${t('Digite o nome da loja para ver o resumo, compras agrupadas, itens e parcelas ou toque numa das mais frequentes:')}`,
+        text: `${t('🏪 <b>Busca e análise de loja</b>')}\n${t('Digite o nome da loja ou grupo para ver o resumo, compras agrupadas, itens e parcelas ou toque numa das opções abaixo:')}`,
         buttons,
       },
     ];
@@ -292,7 +322,10 @@ export class SummaryFlow {
   }
 
   async searchStore(u: BotUser, query: string): Promise<BotReply[]> {
-    const result = await this.analytics.analyzeStore(u.userId, query);
+    const matchedGroup = await this.analytics.findGroupByName(u.userId, 'LOJA', query);
+    const result = matchedGroup
+      ? await this.analytics.analyzeStore(u.userId, matchedGroup.nome, undefined, matchedGroup.itens)
+      : await this.analytics.analyzeStore(u.userId, query);
 
     if (!result.encontrado) {
       if (!result.sugestoes.length) {
@@ -329,8 +362,11 @@ export class SummaryFlow {
     }
 
     const r = result.resumo;
+    const storeHeader = matchedGroup
+      ? `🗂 <b>${t('Grupo')}: ${F.esc(matchedGroup.nome)}</b> <i>(${matchedGroup.itens.length})</i>`
+      : `🏪 <b>${F.esc(result.termo)}</b>`;
     const lines: string[] = [
-      `🏪 <b>${F.esc(result.termo)}</b>`,
+      storeHeader,
       '',
       `🛍️ ${t('Compras em {ano}: <b>{anoQtd}x</b> ({total}x no total)', { ano: result.anoReferencia, anoQtd: r.vezesCompradoAno, total: r.vezesCompradoTotal })}`,
       `📅 ${t('Média por mês ({ano}): <b>{media}/mês</b>', { ano: result.anoReferencia, media: F.quantity(r.mediaComprasPorMes) })}`,

@@ -1,0 +1,19 @@
+enum TipoGrupoAnalise {
+  ITEM
+  LOJA
+}
+
+model GrupoAnalise {
+  id        String           @id @default(uuid())
+  userId    String
+  tipo      TipoGrupoAnalise
+  nome      String
+  itens     String[]         @default([])
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([userId, tipo, nome])
+  @@index([userId, tipo])
+  @@map("grupos_analise")
+}
+
